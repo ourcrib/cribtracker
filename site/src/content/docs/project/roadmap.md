@@ -18,7 +18,7 @@ changing, the water heater that needs flushing, the smoke alarms that need
 testing, the warranty that expires in March.
 
 It is built in the open and in the same codebase as the infant tracker. If that
-direction is wrong for your household, [open an issue](https://github.com/stewartshea/cribtracker/issues)
+direction is wrong for your household, [open an issue](https://github.com/ourcrib/cribtracker/issues)
 — the ordering responds to what people actually want tracked.
 
 ## Planned
@@ -51,11 +51,11 @@ down.
 
 The current feature set is listed in the
 [documentation index](../index/), and the release history is on the
-[releases page](https://github.com/stewartshea/cribtracker/releases).
+[releases page](https://github.com/ourcrib/cribtracker/releases).
 
 ## Have a say
 
 The roadmap reflects one person's evenings. If something here is wrong for your
-household, [open an issue](https://github.com/stewartshea/cribtracker/issues) — the
+household, [open an issue](https://github.com/ourcrib/cribtracker/issues) — the
 ordering responds to what people actually hit, and a concrete use case moves
 further than enthusiasm.

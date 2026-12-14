@@ -47,7 +47,7 @@ The one that catches people out is the master key. See below.
 ## Five minutes to a running instance
 
 ```bash
-git clone https://github.com/stewartshea/cribtracker.git
+git clone https://github.com/ourcrib/cribtracker.git
 cd cribtracker
 ./scripts/init-env.sh   # writes .env with freshly generated secrets
 docker compose up -d
@@ -119,7 +119,7 @@ Traefik and nginx configs — and one of them is a footgun to avoid.
 ## The honest short answer
 
 CribTracker is free because there is nothing to charge for. The software is
-[Apache-2.0](https://github.com/stewartshea/cribtracker), your data never leaves the
+[Apache-2.0](https://github.com/ourcrib/cribtracker), your data never leaves the
 machine you installed it on, and there is no revenue model attached to it. That
 holds for [My CribTracker](./my-cribtracker/) too — it is free, it has no paid
 tiers, and it runs the same code.
@@ -132,7 +132,7 @@ No feature is behind it, and none ever will be.
 	<p style="margin:0 0 .6rem"><strong>Prefer to read the code first?</strong></p>
 	<p style="margin:0">
 		The whole application is
-		<a href="https://github.com/stewartshea/cribtracker" rel="noopener">Apache-2.0</a> and
+		<a href="https://github.com/ourcrib/cribtracker" rel="noopener">Apache-2.0</a> and
 		about two containers. The tenant model is one encrypted SQLite file per
 		family, explained in
 		<a href={withBase('reference/architecture/')}>Architecture</a>, and what is

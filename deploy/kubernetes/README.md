@@ -43,8 +43,8 @@ each option folder so every option applies cleanly on its own.
 ## Prerequisites
 - A cluster and `kubectl` configured.
 - Images in a registry your cluster can pull. Replace
-  `ghcr.io/stewartshea/cribtracker/api:latest` /
-  `ghcr.io/stewartshea/cribtracker/web:latest` with your own, or use `k3d image import` /
+  `ghcr.io/ourcrib/cribtracker/api:latest` /
+  `ghcr.io/ourcrib/cribtracker/web:latest` with your own, or use `k3d image import` /
   `minikube image load` for locally built images.
 
 ## Images built by CI
@@ -202,7 +202,7 @@ docker run --rm -it \
   -e NIDO_DATA_DIR=/data -e NIDO_BLOB_DIR=/data/blobs \
   -e NIDO_BACKUP_DIR=/backups \
   -v nido-data:/data -v nido-backups:/backups \
-  ghcr.io/stewartshea/cribtracker/api:latest node dist/backup-cli.js backup --keep 14
+  ghcr.io/ourcrib/cribtracker/api:latest node dist/backup-cli.js backup --keep 14
 ```
 
 The volume is currently `ReadWriteOnce` (one writer). The CronJob mounts it
@@ -230,7 +230,7 @@ database, and only then swaps it into place):
 docker run --rm -it \
   -e NIDO_MASTER_KEY=... -e NIDO_DATA_DIR=/data-restore \
   -v "$(pwd)/archive.tar.gz":/archive.tar.gz \
-  ghcr.io/stewartshea/cribtracker/api:latest node dist/backup-cli.js restore --archive /archive.tar.gz
+  ghcr.io/ourcrib/cribtracker/api:latest node dist/backup-cli.js restore --archive /archive.tar.gz
 ```
 
 Stop the API first, and back up the current live volume before overwriting.

@@ -49,7 +49,7 @@ so this compose files points `build.context` at the corresponding subfolder.
   NIDO_BACKUP_PASSPHRASE="optional-archive-password" docker run --rm \
     -e NIDO_MASTER_KEY="$(grep NIDO_MASTER_KEY .env | cut -d= -f2)" \
     -v nido-data:/data -v nido-backups:/backups \
-    ghcr.io/stewartshea/cribtracker/api:latest node dist/backup-cli.js backup --keep 14
+    ghcr.io/ourcrib/cribtracker/api:latest node dist/backup-cli.js backup --keep 14
   ```
   Restore: `node dist/backup-cli.js restore --archive /path/to/archive.tar.gz`
   (stop the API first). See `Docker.md` → Backups for the full story, including

@@ -22,7 +22,7 @@ This is the shortest path to a working instance, and it is also the
 configuration to copy when you move to a server.
 
 ```bash
-git clone https://github.com/stewartshea/cribtracker.git
+git clone https://github.com/ourcrib/cribtracker.git
 cd cribtracker
 ./scripts/init-env.sh   # writes .env with freshly generated secrets
 docker compose up -d
@@ -86,16 +86,16 @@ CI publishes an image pair per release, tagged `v<date>` (for example
 unreleased merges. To pull instead of building:
 
 ```bash
-echo "$CR_PAT" | docker login ghcr.io -u stewartshea --password-stdin
+echo "$CR_PAT" | docker login ghcr.io -u <your-github-username> --password-stdin
 ```
 
 Then swap the `build:` / `image:` blocks in the Compose file, pinning a release:
 
 ```yaml
 api:
-  image: ghcr.io/stewartshea/cribtracker/api:v2026.10.26
+  image: ghcr.io/ourcrib/cribtracker/api:v2026.10.26
 web:
-  image: ghcr.io/stewartshea/cribtracker/web:v2026.10.26
+  image: ghcr.io/ourcrib/cribtracker/web:v2026.10.26
 ```
 
 Pin a release tag rather than `:latest` — [Releases](../project/releases/)

@@ -25,13 +25,13 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/stewartshea/cribtracker.git",
+    "url": "git+https://github.com/ourcrib/cribtracker.git",
     "directory": "api"
   },
   "bugs": {
-    "url": "https://github.com/stewartshea/cribtracker/issues"
+    "url": "https://github.com/ourcrib/cribtracker/issues"
   },
-  "homepage": "https://github.com/stewartshea/cribtracker#readme",
+  "homepage": "https://github.com/ourcrib/cribtracker#readme",
   "engines": {
     "node": ">=22"
   },

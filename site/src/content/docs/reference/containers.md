@@ -85,11 +85,11 @@ CI publishes to GHCR for releases, merges to `main`, and pull requests:
 | `dev` | A pull request is pushed to | Floating — newest PR build |
 
 ```text
-ghcr.io/stewartshea/cribtracker/{api,web}:v2026.10.26
-ghcr.io/stewartshea/cribtracker/{api,web}:latest
-ghcr.io/stewartshea/cribtracker/{api,web}:main
-ghcr.io/stewartshea/cribtracker/{api,web}:sha-<commit>
-ghcr.io/stewartshea/cribtracker/{api,web}:dev
+ghcr.io/ourcrib/cribtracker/{api,web}:v2026.10.26
+ghcr.io/ourcrib/cribtracker/{api,web}:latest
+ghcr.io/ourcrib/cribtracker/{api,web}:main
+ghcr.io/ourcrib/cribtracker/{api,web}:sha-<commit>
+ghcr.io/ourcrib/cribtracker/{api,web}:dev
 ```
 
 Deployments should pin a `v<date>` tag: a floating tag is resolved when a pod

@@ -19,8 +19,8 @@ the *shape* of the roadmap, not for per-item status.
 
 ## Setup
 
-- Repo: `stewartshea/cribtracker`
-- Board: project **2** (`PVT_kwHOARdzuM4Blknm`), "CribTracker Roadmap"
+- Repo: `ourcrib/cribtracker`
+- Board: project **2** (`PVT_kwHOARdzuM4Blknm`), "CribTracker Roadmap" (under `stewartshea`)
 - `gh` authenticated with the `project` scope
 
 The script resolves the owner from the git remote, so it is not hardcoded.
