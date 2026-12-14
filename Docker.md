@@ -73,7 +73,7 @@ snapshots every encrypted database plus `blobs/` into one gzipped tar.
 CRIBTRACKER_MASTER_KEY=... CRIBTRACKER_DATA_DIR=/data \
 CRIBTRACKER_BACKUP_DIR=/backups CRIBTRACKER_BACKUP_PASSPHRASE=... \
 docker run --rm -v nido-data:/data -v nido-backups:/backups \
-  ghcr.io/stewartshea/cribtracker/api:latest node dist/backup-cli.js backup --keep 14
+  ghcr.io/ourcrib/cribtracker/api:latest node dist/backup-cli.js backup --keep 14
 ```
 
 Two important properties:

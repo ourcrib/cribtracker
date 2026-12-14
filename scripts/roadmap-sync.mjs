@@ -43,29 +43,17 @@ function ghJson(args) {
 	}
 }
 
-/** Owner login, taken from the origin remote so it is not hardcoded twice. */
-function ownerFromRemote() {
-	if (process.env.CRIBTRACKER_ROADMAP_OWNER || process.env.NIDO_ROADMAP_OWNER) {
-		return process.env.CRIBTRACKER_ROADMAP_OWNER || process.env.NIDO_ROADMAP_OWNER;
-	}
-	try {
-		const url = gh(['repo', 'view', '--json', 'owner', '--jq', '.owner.login']);
-		if (url.trim()) return url.trim();
-	} catch {
-		/* fall through to the remote */
-	}
-	const remote = execFileSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim();
-	const m = remote.match(/github\.com[:/]+([^/]+)\//);
-	if (!m) throw new Error('Could not determine the GitHub owner from the origin remote');
-	return m[1];
+/** Project board owner. Defaults to `stewartshea` while the board remains a personal user project; override with CRIBTRACKER_ROADMAP_OWNER if moved to `ourcrib`. */
+function boardOwner() {
+	return process.env.CRIBTRACKER_ROADMAP_OWNER || process.env.NIDO_ROADMAP_OWNER || 'stewartshea';
 }
 
-const owner = ownerFromRemote();
+const owner = boardOwner();
 
 // Put a labelled issue on the board, so the drift advice below is actionable
 // rather than just telling the reader to go and do it by hand.
 if (ADD_ISSUE) {
-	const url = `https://github.com/stewartshea/cribtracker/issues/${ADD_ISSUE}`;
+	const url = `https://github.com/ourcrib/cribtracker/issues/${ADD_ISSUE}`;
 	const added = ghJson(['project', 'item-add', PROJECT_NUMBER, '--owner', owner, '--url', url, '--format', 'json']);
 	console.log(`Added #${ADD_ISSUE} to the board (${added.id}). To set its fields, look up the ids:`);
 	console.log(`  gh project field-list ${PROJECT_NUMBER} --owner ${owner} --format json`);
@@ -136,7 +124,7 @@ const rows = board
 	})
 	.map((i) => {
 		const n = i.content.number;
-		const url = i.content.url ?? `https://github.com/stewartshea/cribtracker/issues/${n}`;
+		const url = i.content.url ?? `https://github.com/ourcrib/cribtracker/issues/${n}`;
 		return `| [${cell(n)}](${url}) | ${esc(i.title)} | ${cell(i.status)} | ${cell(i.priority)} | ${cell(i.area)} |`;
 	});
 

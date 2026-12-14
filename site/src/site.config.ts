@@ -5,17 +5,17 @@
  * inactive control rather than a dead link, so a half-configured deploy never
  * ships a 404 to a supporter.
  *
- * Docs *prose* still spells out `github.com/stewartshea/...` literally; those
+ * Docs *prose* still spells out `github.com/ourcrib/...` literally; those
  * are copy, not chrome, and are not wired through here.
  */
 
-export const REPO = 'stewartshea/cribtracker';
+export const REPO = 'ourcrib/cribtracker';
 export const REPO_URL = `https://github.com/${REPO}`;
 export const ISSUES_URL = `${REPO_URL}/issues`;
 export const NEW_ISSUE_URL = `${REPO_URL}/issues/new`;
 export const DISCUSSIONS_URL = `${REPO_URL}/discussions`;
 export const SECURITY_ADVISORY_URL = `${REPO_URL}/security/advisories/new`;
-export const IMAGES_URL = 'https://github.com/stewartshea/cribtracker/pkgs/container/cribtracker';
+export const IMAGES_URL = 'https://github.com/orgs/ourcrib/packages?repo_name=cribtracker';
 
 /**
  * The hosted option, for people who would rather not run Docker. It is the

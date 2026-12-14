@@ -53,11 +53,14 @@ function parseArgs(argv) {
 }
 
 // Any nido/cribtracker image reference — :tag or @digest — on one `image:` line.
-// Matches both legacy `nido` and new `cribtracker` paths so the first release
-// after the repository rename migrates ovh-flux manifests automatically.
-const TARGET_REPO = (process.env.GITHUB_REPOSITORY || 'stewartshea/cribtracker').toLowerCase();
-const IMAGE_LINE =
-  /^(\s*image:\s*)ghcr\.io\/stewartshea\/(?:nido|cribtracker)\/(api|web)(?::[\w.-]+|@sha256:[0-9a-f]+)(\s*)$/;
+// Matches legacy `stewartshea/{nido,cribtracker}` as well as `ourcrib/cribtracker`
+// so the first release after the org transfer migrates ovh-flux manifests
+// automatically and subsequent releases keep matching.
+const TARGET_REPO = (process.env.GITHUB_REPOSITORY || 'ourcrib/cribtracker').toLowerCase();
+const ESCAPED_REPO = TARGET_REPO.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const IMAGE_LINE = new RegExp(
+  `^(\\s*image:\\s*)ghcr\\.io/(?:${ESCAPED_REPO}|stewartshea/(?:nido|cribtracker))/(api|web)(?::[\\w.-]+|@sha256:[0-9a-f]+)(\\s*)$`,
+);
 
 const { dir: dirArg, tag } = parseArgs(process.argv.slice(2));
 if (!dirArg) fail('needs --dir <path to the ovh-flux nido kustomization>');

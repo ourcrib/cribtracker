@@ -3,7 +3,7 @@ services:
     build:
       context: ../../
       dockerfile: api/Dockerfile
-    image: ghcr.io/stewartshea/cribtracker/api:latest
+    image: ghcr.io/ourcrib/cribtracker/api:latest
     ports:
       - "3000:3000"
     environment:
@@ -43,7 +43,7 @@ services:
     build:
       context: ../../
       dockerfile: web/Dockerfile
-    image: ghcr.io/stewartshea/cribtracker/web:latest
+    image: ghcr.io/ourcrib/cribtracker/web:latest
     ports:
       - "3001:3001"
     environment:

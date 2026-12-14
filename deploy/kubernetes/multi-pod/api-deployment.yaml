@@ -18,7 +18,7 @@ spec:
       containers:
         - name: api
           # Replace with your registry image, e.g. ghcr.io/you/cribtracker-api:latest
-          image: ghcr.io/stewartshea/cribtracker/api:latest
+          image: ghcr.io/ourcrib/cribtracker/api:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
