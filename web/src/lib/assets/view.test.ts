@@ -3,9 +3,11 @@ import {
 	assetKpis,
 	emptyDueSummary,
 	filterAndSortAssets,
+	homeKpis,
 	manualHost,
 	ownershipAge,
 	summarizeDueByAsset,
+	summarizeDueByHome,
 } from './view';
 import type {
 	Asset,
@@ -13,6 +15,7 @@ import type {
 	AssetCategoryId,
 	ConditionState,
 	DueItem,
+	HomeCare,
 	MaintenanceEntry,
 	Meter,
 	Schedule,
@@ -64,6 +67,7 @@ function schedule(id: number, state: ConditionState, overrides: Partial<Schedule
 	return {
 		id,
 		assetId: 1,
+		homeId: null,
 		task: `Schedule ${id}`,
 		conditions: [{ kind: 'interval', every: 6, unit: 'months' }],
 		match: 'any',
@@ -79,6 +83,7 @@ function meter(id: number, overrides: Partial<Meter> = {}): Meter {
 	return {
 		id,
 		assetId: 1,
+		homeId: null,
 		kind: 'distance',
 		unit: 'km',
 		label: null,
@@ -95,6 +100,7 @@ function entry(id: number, task: string, performedAt: string): MaintenanceEntry 
 	return {
 		id,
 		assetId: 1,
+		homeId: null,
 		scheduleId: null,
 		task,
 		performedAt,
@@ -370,7 +376,7 @@ describe('assetKpis', () => {
 });
 
 // ---------------------------------------------------------------------------
-// ownershipAge
+// Ownership age & safe URL host
 // ---------------------------------------------------------------------------
 
 describe('ownershipAge', () => {
@@ -441,5 +447,110 @@ describe('manualHost', () => {
 		expect(() => manualHost(':::: not a url')).not.toThrow();
 		expect(manualHost(':::: not a url')).toBe(':::: not a url');
 		expect(manualHost('just some text')).toBe('just some text');
+	});
+});
+
+// ---------------------------------------------------------------------------
+// summarizeDueByHome
+// ---------------------------------------------------------------------------
+
+function homeDue(homeId: number, state: ConditionState, task = 'Water test', scheduleId = homeId * 100): DueItem {
+	return {
+		scheduleId,
+		targetType: 'home',
+		assetId: null,
+		assetName: `Home ${homeId}`,
+		homeId,
+		homeName: `Home ${homeId}`,
+		task,
+		state,
+		dueAt: null,
+		remainingDays: null,
+		detail: `${task} is ${state}`,
+		season: null,
+	};
+}
+
+describe('summarizeDueByHome', () => {
+	it('groups home-anchored rows by home and ignores asset rows', () => {
+		const map = summarizeDueByHome([homeDue(1, 'overdue'), homeDue(2, 'due'), due(1, 'overdue')]);
+		expect(map.size).toBe(2);
+		expect(map.get(1)!.overdueCount).toBe(1);
+		expect(map.get(2)!.dueCount).toBe(1);
+	});
+
+	it('returns an empty map for no home rows', () => {
+		expect(summarizeDueByHome([due(1, 'overdue')]).size).toBe(0);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// homeKpis
+// ---------------------------------------------------------------------------
+
+function homeCare(overrides: Partial<HomeCare> = {}): HomeCare {
+	return {
+		today: '2026-06-01',
+		home: { id: 1, name: 'Primary Home', kind: 'residence', address: null, timezone: null, isPrimary: true, picture: null, notes: null },
+		assets: [],
+		meters: [],
+		schedules: [],
+		entries: [],
+		rollup: { total: null, count: 0, byYear: [] },
+		attachments: [],
+		notes: [],
+		...overrides,
+	};
+}
+
+describe('homeKpis', () => {
+	it('reports zeroed facts for a bare home', () => {
+		const kpis = homeKpis(homeCare());
+		expect(kpis.overdueCount).toBe(0);
+		expect(kpis.dueCount).toBe(0);
+		expect(kpis.assetCount).toBe(0);
+		expect(kpis.lastUpkeep).toBeNull();
+		expect(kpis.spendTotal).toBeNull();
+	});
+
+	it('counts schedules, assets, newest entry and spend', () => {
+		const kpis = homeKpis(homeCare({
+			assets: [asset(1), asset(2)],
+			schedules: [schedule(1, 'overdue'), schedule(2, 'due')],
+			entries: [entry(2, 'Water test', '2026-05-01'), entry(1, 'Septic', '2026-04-01')],
+			rollup: { total: 12_300, count: 2, byYear: [] },
+		}));
+		expect(kpis.overdueCount).toBe(1);
+		expect(kpis.dueCount).toBe(1);
+		expect(kpis.assetCount).toBe(2);
+		expect(kpis.lastUpkeep).toEqual({ task: 'Water test', performedAt: '2026-05-01' });
+		expect(kpis.spendTotal).toBe(12_300);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// query + matchingAssetIds
+// ---------------------------------------------------------------------------
+
+describe('filterAndSortAssets query narrowing', () => {
+	const assets: Asset[] = [
+		asset(1, { name: 'Mazda', category: 'vehicle', identity: { manufacturer: 'Mazda', model: 'CX-5', modelYear: 2021, serial: null } }),
+		asset(2, { name: 'Furnace', category: 'hvac', homeId: 1 }),
+		asset(3, { name: 'Cabin Canoe', category: 'outdoor' }),
+	];
+
+	it('narrows to assets matching every token across own fields', () => {
+		expect(filterAndSortAssets(assets, { sort: 'name', query: 'mazda cx' }).map((a) => a.id)).toEqual([1]);
+		expect(filterAndSortAssets(assets, { sort: 'name', query: 'mazda furnace' }).map((a) => a.id)).toEqual([]);
+	});
+
+	it('keeps assets that only matched in a deep snippet via matchingAssetIds', () => {
+		// 'brake' lives in the furnace's maintenance OCR, not in its own fields.
+		const result = filterAndSortAssets(assets, { sort: 'name', query: 'brake', matchingAssetIds: new Set([2]) }).map((a) => a.id);
+		expect(result).toEqual([2]);
+	});
+
+	it('leaves the list untouched when the query is empty', () => {
+		expect(filterAndSortAssets(assets, { sort: 'name', query: '' })).toHaveLength(3);
 	});
 });

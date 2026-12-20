@@ -36,6 +36,7 @@
 	let kind = editing?.kind ?? 'residence';
 	let address = editing?.address ?? '';
 	let isPrimary = editing?.isPrimary ?? false;
+	let notes = editing?.notes ?? '';
 	let error = '';
 	let saving = false;
 
@@ -54,6 +55,7 @@
 			// from family_settings, so the client and API agree on one source.
 			timezone: timezone || null,
 			isPrimary,
+			notes: notes.trim() || null,
 		};
 		try {
 			if (editing) await familiesAPI.updateHome(familyId, editing.id, data);
@@ -99,6 +101,10 @@
 		<label class="text-sm text-ink-soft sm:col-span-2">
 			Address
 			<input class="w-full mt-1 px-3 py-2 border border-line rounded-md bg-page text-ink" bind:value={address} placeholder="Lake Road 12" />
+		</label>
+		<label class="text-sm text-ink-soft sm:col-span-2">
+			Notes (well tag #, municipal roll #, shutoff location)
+			<textarea rows="2" class="w-full mt-1 px-3 py-2 border border-line rounded-md bg-page text-ink" bind:value={notes} placeholder="Well tag 4471 · main water shutoff in basement"></textarea>
 		</label>
 		<label class="text-sm text-ink-soft sm:col-span-2">
 			Timezone

@@ -12,6 +12,7 @@
 	export let homeId: number | null | undefined;
 	export let picture: number | null | undefined;
 	export let alt = '';
+	export let size = 'w-14 h-14';
 
 	let objectUrl: string | null = null;
 	let loadedKey = '';
@@ -51,5 +52,5 @@
 </script>
 
 {#if objectUrl}
-	<img src={objectUrl} {alt} class="w-14 h-14 rounded-md object-cover border border-line-soft" />
+	<img src={objectUrl} {alt} class="{size} rounded-md object-cover border border-line-soft" />
 {/if}

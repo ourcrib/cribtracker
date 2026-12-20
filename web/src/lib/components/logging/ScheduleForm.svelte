@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
 	import { assetsAPI } from '$lib/api/assets';
+	import { homesAPI } from '$lib/api/homes';
 	import type { Meter, Schedule, ScheduleCondition } from '$lib/api/types';
 
 	// The create/edit form for a schedule item (HOME module 3, issue #67).
@@ -9,7 +10,11 @@
 	// "Every 8,000 km *or* 6 months, whichever comes first" is the shape this
 	// form has to make obvious: add both conditions to ONE schedule and leave
 	// `any` selected.
+	//
+	// A schedule anchors to either an asset (#67) or a home (#126); the edit
+	// path is the same in both cases — schedule ids are family-global.
 	export let assetId: number;
+	export let homeId: number | null = null;
 	export let meters: Meter[] = [];
 	export let editing: Schedule | null = null;
 
@@ -85,6 +90,7 @@
 				leadDays: Number(leadDays) || 0,
 			};
 			if (editing) await assetsAPI.updateSchedule(editing.id, data);
+			else if (homeId !== null) await homesAPI.createSchedule(homeId, data);
 			else await assetsAPI.createSchedule(assetId, data);
 			dispatch('save');
 		} catch (e: any) {

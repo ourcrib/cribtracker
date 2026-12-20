@@ -66,6 +66,9 @@
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
 	$: dueSummaries = summarizeDueByAsset(dueItems);
+	// Asset ids that surfaced as deep snippet matches (maintenance, OCR,
+	// schedules, or notes) — used to keep those cards visible while searching.
+	$: matchingAssetIds = new Set(searchResults.filter((r) => r.assetId !== null).map((r) => r.assetId as number));
 	$: visibleAssets = filterAndSortAssets(assets, {
 		homeId: homeFilter,
 		category: filterCategory,
@@ -73,6 +76,8 @@
 		sort: sortBy,
 		includeArchived: showArchived,
 		dueByAsset: dueSummaries,
+		query: searchQuery,
+		matchingAssetIds,
 	});
 	$: filtersActive = homeFilter !== 'all' || filterCategory !== '' || filterStatus !== 'all';
 	$: homeName = (id: number | null) => (id === null ? '' : homes.find((h) => h.id === id)?.name ?? '');
@@ -93,12 +98,20 @@
 
 	/** A short human label for where a result matched, from its matchedIn set. */
 	function matchedLabel(hit: HomeAssetSearchResult): string {
+		if (hit.kind === 'note') return 'Matched in a quick note';
 		if (hit.matchedIn.includes('ocr')) return 'Matched in scanned receipt';
 		if (hit.kind === 'maintenance') return 'Matched in maintenance log';
 		if (hit.kind === 'schedule') return 'Matched in a schedule';
 		if (hit.kind === 'document') return 'Matched in a document';
+		if (hit.kind === 'home') return 'Matched in a home';
 		if (hit.matchedIn.includes('filename')) return 'Matched in a file name';
 		return 'Matched in the asset';
+	}
+
+	/** Where a result links: the asset's page, or the home's care page. */
+	function resultHref(hit: HomeAssetSearchResult): string {
+		if (hit.assetId !== null) return `/assets/${hit.assetId}`;
+		return `/home/${hit.homeId ?? ''}`;
 	}
 
 	function activeHomeId(): number | null {
@@ -263,10 +276,17 @@
 	}
 
 	onMount(() => {
-		// The Homes card deep link (?homeId=) scopes this list to one residence.
-		const param = new URLSearchParams(window.location.search).get('homeId');
+		// The Homes card deep link (?homeId=) scopes this list to one residence;
+		// ?q= seeds a cross-asset search (issue #128).
+		const params = new URLSearchParams(window.location.search);
+		const param = params.get('homeId');
 		if (param === 'family') homeFilter = 'family';
 		else if (param && Number.isFinite(Number(param))) homeFilter = Number(param);
+		const qParam = params.get('q');
+		if (qParam) {
+			searchQuery = qParam;
+			runSearch();
+		}
 		load();
 		// The same rehydrate every authenticated page runs: the account menu
 		// reads $authStore.user, which a full navigation resets (only the
@@ -433,24 +453,29 @@
 					<p class="text-sm text-ink-soft">No matching assets, maintenance entries, or scanned documents.</p>
 				{:else}
 					<ul class="grid gap-3">
-						{#each searchResults as hit, i (`${hit.kind}-${hit.entry?.id ?? hit.schedule?.id ?? hit.assetId}-${i}`)}
+						{#each searchResults as hit, i (`${hit.kind}-${hit.entry?.id ?? hit.schedule?.id ?? hit.note?.id ?? hit.assetId}-${i}`)}
 							<li
 								class="bg-surface border border-line-soft rounded-xl shadow-sm p-4"
-								data-testid={`search-result-${hit.kind}-${hit.entry?.id ?? hit.schedule?.id ?? hit.assetId}`}
+								data-testid={`search-result-${hit.kind}-${hit.entry?.id ?? hit.schedule?.id ?? hit.note?.id ?? hit.assetId}`}
 							>
 								<div class="flex items-start justify-between gap-3">
 									<div class="min-w-0">
 										<p class="font-semibold text-ink">
-											<a href={`/assets/${hit.assetId}`} class="hover:underline">{hit.assetName}</a>
+											<a href={resultHref(hit)} class="hover:underline">{hit.assetName}</a>
+											{#if hit.targetType === 'home'}<span class="ml-2 text-xs font-normal border border-line-soft rounded-full px-2 py-0.5 text-ink-soft">home</span>{/if}
 											<span class="ml-2 text-xs font-normal border border-line-soft rounded-full px-2 py-0.5 text-ink-soft">{categoryLabel(hit.assetCategory)}</span>
 										</p>
 										<p class="text-sm text-ink-soft mt-0.5">
-											{#if hit.kind === 'maintenance' && hit.entry}
+											{#if hit.kind === 'note' && hit.note}
+												Note · {hit.note.notedAt}
+											{:else if hit.kind === 'maintenance' && hit.entry}
 												{hit.entry.task} · {hit.entry.performedAt}{#if hit.entry.cost !== null} · {formatPrice(hit.entry.cost)}{/if}
 											{:else if hit.kind === 'document'}
 												Document / Manual
 											{:else if hit.kind === 'schedule' && hit.schedule}
 												Schedule: {hit.schedule.task}
+											{:else if hit.kind === 'home'}
+												Home
 											{:else}
 												Asset
 											{/if}
@@ -465,8 +490,8 @@
 									<div class="mt-2">
 										<AttachmentGallery
 											compact
-											refType={hit.kind === 'maintenance' ? 'maintenance' : 'asset'}
-											refId={hit.entry ? hit.entry.id : hit.assetId}
+											refType={hit.kind === 'maintenance' ? 'maintenance' : hit.targetType === 'home' ? 'home' : 'asset'}
+											refId={hit.entry ? hit.entry.id : (hit.assetId ?? 0)}
 											attachments={hit.attachments}
 											title="Scanned file"
 										/>

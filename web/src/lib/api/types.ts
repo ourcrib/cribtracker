@@ -441,7 +441,8 @@ export interface MeterEstimate {
 
 export interface Meter {
 	id: number;
-	assetId: number;
+	assetId: number | null;
+	homeId: number | null;
 	kind: MeterKind;
 	unit: string;
 	label: string | null;
@@ -492,7 +493,8 @@ export interface ScheduleStatus {
 
 export interface Schedule {
 	id: number;
-	assetId: number;
+	assetId: number | null;
+	homeId: number | null;
 	task: string;
 	conditions: ScheduleCondition[];
 	match: 'any' | 'all';
@@ -511,7 +513,8 @@ export interface ConsumedItem {
 
 export interface MaintenanceEntry {
 	id: number;
-	assetId: number;
+	assetId: number | null;
+	homeId: number | null;
 	scheduleId: number | null;
 	task: string;
 	performedAt: string;
@@ -555,11 +558,14 @@ export interface ReceiptOcrPreviewPage {
  * that matched carry their extracted text so the scan shows beside the snippet.
  */
 export interface HomeAssetSearchResult {
-	kind: 'maintenance' | 'document' | 'schedule' | 'asset';
-	assetId: number;
+	kind: 'maintenance' | 'document' | 'schedule' | 'asset' | 'home' | 'note';
+	assetId: number | null;
 	assetName: string;
 	assetCategory: AssetCategoryId;
 	homeId: number | null;
+	/** 'asset' for asset-anchored hits, 'home' for home-anchored ones. */
+	targetType: 'asset' | 'home';
+	homeName: string | null;
 	identity: {
 		manufacturer: string | null;
 		model: string | null;
@@ -578,8 +584,10 @@ export interface HomeAssetSearchResult {
 		id: number;
 		task: string;
 	} | null;
+	/** The matched quick note, when kind is 'note'. */
+	note: { id: number; body: string; notedAt: string } | null;
 	attachments: AttachmentMeta[];
-	matchedIn: ('task' | 'notes' | 'ocr' | 'filename' | 'schedule' | 'asset')[];
+	matchedIn: ('task' | 'notes' | 'ocr' | 'filename' | 'schedule' | 'asset' | 'home' | 'note')[];
 	snippet: string;
 }
 
@@ -598,13 +606,52 @@ export interface AssetCare {
 	rollup: CostRollup;
 	/** Every file on the asset and on its entries, newest first. */
 	attachments: AttachmentMeta[];
+	/** Timestamped quick notes (#127). Never counted toward lastServiced or the rollup. */
+	notes?: CareNote[];
+}
+
+/** A timestamped quick note on an asset or home (#127). */
+export interface CareNote {
+	id: number;
+	assetId: number | null;
+	homeId: number | null;
+	body: string;
+	notedAt: string;
+	createdBy: string | null;
+	createdAt: string | null;
+	updatedAt: string | null;
+}
+
+/** A residence's care aggregate, `GET /homes/:id/care` (#126). */
+export interface HomeCare {
+	today: string;
+	home: {
+		id: number;
+		name: string;
+		kind: string;
+		address: string | null;
+		timezone: string | null;
+		isPrimary: boolean;
+		picture: number | null;
+		notes: string | null;
+	};
+	assets: Asset[];
+	meters: Meter[];
+	schedules: Schedule[];
+	entries: MaintenanceEntry[];
+	rollup: CostRollup;
+	attachments: AttachmentMeta[];
+	notes: CareNote[];
 }
 
 export interface DueItem {
 	scheduleId: number;
-	assetId: number;
+	/** 'asset' or 'home' — the anchor the schedule belongs to. */
+	targetType?: 'asset' | 'home';
+	assetId: number | null;
 	assetName: string;
 	homeId: number | null;
+	homeName?: string | null;
 	task: string;
 	state: ConditionState;
 	dueAt: string | null;

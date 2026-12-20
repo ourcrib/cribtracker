@@ -4,12 +4,18 @@
 	import type { InventoryItem, InventoryAlert, DiaperBand, ConsumableActivity } from '$lib/api/types';
 	import { defaultMemberId } from '$lib/shared';
 	import { zonedOptions } from '$lib/logging/format';
+	import { filterInventory } from '$lib/inventory/filter';
 	import UsageSparkline from '$lib/components/reports/UsageSparkline.svelte';
 
 	export let members: { id: number | string; name: string; trackable?: boolean }[] = [];
 	export let activeFilter = 'all';
 
 	const EXPIRY_WINDOW_DAYS = 30;
+
+	// Instant search + category filter (#128): zero network round trip, because
+	// the panel already holds the active family's items in memory.
+	let searchQuery = '';
+	let categoryFilter = '';
 
 	function matchesFilter(item: InventoryItem, filter: string): boolean {
 		if (!filter || filter === 'all') return true;
@@ -21,7 +27,19 @@
 		return true;
 	}
 
-	$: visibleItems = items.filter((item) => matchesFilter(item, activeFilter));
+	$: filteredBySearch = filterInventory(items, {
+		query: searchQuery,
+		category: categoryFilter,
+		categoryLabel: (id) => CATEGORY_LABELS[id] ?? id,
+	});
+	$: visibleItems = filteredBySearch.filter((item) => matchesFilter(item, activeFilter));
+	$: hasSearchOrCategory = searchQuery.trim() !== '' || categoryFilter !== '';
+
+	function clearSearchAndFilters() {
+		searchQuery = '';
+		categoryFilter = '';
+		activeFilter = 'all';
+	}
 
 	let selectedMemberId: number | null = null;
 	$: if (selectedMemberId === null) selectedMemberId = defaultMemberId(members);
@@ -67,6 +85,15 @@
 	const CATEGORY_LABELS: Record<string, string> = {
 		diapers: 'Diapers', formula: 'Formula', baby_care: 'Baby care', vitamins: 'Vitamins',
 		cleaning: 'Cleaning', filters: 'Filters', batteries: 'Batteries', household: 'Household', other: 'Other',
+	};
+
+	/** The friendly label for each InventoryStats active filter. */
+	const FILTER_LABELS: Record<string, string> = {
+		alerts: 'Needs attention',
+		expiring: 'Expiring soon',
+		drift: 'Counts disagree',
+		'no-forecast': 'No forecast yet',
+		auto: 'Auto-decrementing',
 	};
 
 	let items: InventoryItem[] = [];
@@ -534,6 +561,30 @@
 		</div>
 	</div>
 
+	{#if items.length > 0}
+		<div class="grid gap-3 sm:grid-cols-2 mb-4" data-testid="inventory-toolbar">
+			<div class="relative">
+				<span class="absolute left-3 top-1/2 -translate-y-1/2 text-ink-soft" aria-hidden="true">&#x2315;</span>
+				<input
+					type="search"
+					class="w-full h-11 pl-9 pr-9 border border-line rounded-md bg-page text-ink text-sm"
+					placeholder="Search items by name, size, or category (e.g. Size 4, filter, AA)…"
+					bind:value={searchQuery}
+					data-testid="inventory-search-input"
+				/>
+				{#if searchQuery}
+					<button type="button" class="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 w-9 inline-flex items-center justify-center text-ink-soft hover:text-ink text-lg" aria-label="Clear search" on:click={() => (searchQuery = '')}>&times;</button>
+				{/if}
+			</div>
+			<select class="w-full h-11 sm:w-52 px-3 border border-line rounded-md bg-page text-ink text-sm" aria-label="Filter by category" bind:value={categoryFilter} data-testid="inventory-category-filter">
+				<option value="">All categories</option>
+				{#each categories as cat (cat)}
+					<option value={cat}>{CATEGORY_LABELS[cat] ?? cat}</option>
+				{/each}
+			</select>
+		</div>
+	{/if}
+
 	{#if error}<p class="text-danger-text text-sm mb-2">{error}</p>{/if}
 	{#if notice}<p class="text-xs text-ink-soft mb-2">{notice}</p>{/if}
 
@@ -800,16 +851,9 @@
 		<p class="text-sm text-ink-soft py-4">Nothing tracked yet. Add diapers or a household item to see how long it will last.</p>
 	{:else}
 		{#if activeFilter !== 'all'}
-			{@const filterLabels = {
-				alerts: 'Needs attention',
-				expiring: 'Expiring soon',
-				drift: 'Counts disagree',
-				'no-forecast': 'No forecast yet',
-				auto: 'Auto-decrementing',
-			}}
 			<div class="mb-4 bg-surface2 border border-accent/40 rounded-lg px-3.5 py-2.5 flex items-center justify-between text-xs" data-testid="inventory-filter-callout">
 				<span class="text-ink">
-					Filtered by: <strong class="font-semibold text-ink">{filterLabels[activeFilter] ?? activeFilter}</strong>
+					Filtered by: <strong class="font-semibold text-ink">{FILTER_LABELS[activeFilter] ?? activeFilter}</strong>
 					<span class="text-ink-soft ml-1">({visibleItems.length} {visibleItems.length === 1 ? 'item' : 'items'})</span>
 				</span>
 				<button
@@ -822,13 +866,18 @@
 
 		{#if visibleItems.length === 0}
 			<div class="bg-surface rounded-xl border border-dashed border-line-soft p-6 text-center my-2">
-				<p class="text-sm font-semibold text-ink">No items match this filter</p>
-				<p class="text-xs text-ink-soft mt-1">There are no items currently flagged for this metric.</p>
-				<button
-					type="button"
-					on:click={() => (activeFilter = 'all')}
-					class="mt-3 px-3 py-1.5 rounded-md bg-primary text-on-primary text-xs font-semibold"
-				>Show all items</button>
+				{#if hasSearchOrCategory}
+					{#if searchQuery.trim()}
+						<p class="text-sm font-semibold text-ink">No items match "{searchQuery.trim()}"</p>
+					{:else}
+						<p class="text-sm font-semibold text-ink">No items match these filters</p>
+					{/if}
+					<button type="button" class="mt-3 h-9 px-3 rounded-md bg-primary text-on-primary text-xs font-semibold" on:click={clearSearchAndFilters}>Clear search &amp; filters</button>
+				{:else}
+					<p class="text-sm font-semibold text-ink">No items match this filter</p>
+					<p class="text-xs text-ink-soft mt-1">There are no items currently flagged for this metric.</p>
+					<button type="button" class="mt-3 px-3 py-1.5 rounded-md bg-primary text-on-primary text-xs font-semibold" on:click={() => (activeFilter = 'all')}>Show all items</button>
+				{/if}
 			</div>
 		{/if}
 
@@ -845,7 +894,7 @@
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-line-soft">
-						{#each byUrgency(items) as item (item.id)}
+						{#each byUrgency(filteredBySearch) as item (item.id)}
 							<tr data-testid="inventory-table-row">
 								<td class="py-2 pr-3 min-w-0">
 									<div class="flex items-center gap-2 min-w-0">
