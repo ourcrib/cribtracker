@@ -163,9 +163,11 @@ production — see `.github/workflows/preview.yml`), and `$app/stores` is
 gone from app code (`+layout.svelte`, `BottomNav.svelte`); the deploy check
 lives in `$lib/deployVersion.ts` and the active path comes from
 `afterNavigate`. `$app/stores` drags the same runes module into the graph
-and is deprecated besides. The class fix also landed: images build with
+and is deprecated besides. The class fix also landed: the api/web images build with
 `npm ci --workspace <service>` from the one root lockfile (the Dockerfile
-comments say how), so there is no second dependency tree anywhere.
+comments say how), so those images cannot drift from CI. The preview-only site
+image is standalone and uses `site/package-lock.json`, matching
+`deploy-site.yml`.
 
 ## Key Derivation
 

@@ -24,9 +24,9 @@ jobs:
       contents: read
       packages: write
     strategy:
-      # Build api and web in parallel; each job is independent.
+      # Build api, web and site in parallel; each job is independent.
       matrix:
-        service: [api, web]
+        service: [api, web, site]
 
     steps:
       - name: Checkout
@@ -126,11 +126,12 @@ jobs:
       - name: Build and push image
         uses: docker/build-push-action@v6
         with:
-          # The repo root is the context for both images: each Dockerfile
-          # copies the root lockfile and runs `npm ci --workspace <service>`
-          # so the image is built from the same resolved tree CI tests
-          # (issue #62). The file lives with its service; only the context
-          # is shared.
+          # The repo root is the context for every image. The api/web
+          # Dockerfiles copy the root lockfile and run
+          # `npm ci --workspace <service>` so those images are built from the
+          # same resolved tree CI tests (issue #62). The standalone site image
+          # uses its own package lock. Each file lives with its service; only
+          # the context is shared.
           context: .
           file: ./${{ matrix.service }}/Dockerfile
           push: ${{ steps.meta.outputs.push == 'true' }}
