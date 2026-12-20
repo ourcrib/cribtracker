@@ -1,0 +1,5 @@
+CribTracker preview fixture.
+
+This small text file stands in for a typed note or exported log a family
+member attaches to a record. It should render inline in the attachment
+viewer, not download on click.
