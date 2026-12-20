@@ -10,6 +10,9 @@ on:
   pull_request:
     types: [opened, closed, reopened]
 
+permissions:
+  contents: read
+
 jobs:
   notify:
     runs-on: ubuntu-latest
@@ -19,46 +22,61 @@ jobs:
     steps:
       - name: Send Discord notification
         if: env.DISCORD_WEBHOOK != ''
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          WORKFLOW: ${{ github.workflow }}
+          REF_NAME: ${{ github.ref_name }}
+          GH_ACTOR: ${{ github.actor }}
+          EVENT_ACTION: ${{ github.event.action }}
+          WF_NAME: ${{ github.event.workflow_run.name }}
+          WF_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WF_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WF_ACTOR: ${{ github.event.workflow_run.actor.login }}
+          WF_URL: ${{ github.event.workflow_run.html_url }}
+          PR_NUM: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_ACTOR: ${{ github.event.pull_request.user.login }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_MERGED: ${{ github.event.pull_request.merged }}
+          COMMIT_URL: ${{ github.event.head_commit.url }}
         run: |
-          set -e
-          if [ "${{ github.event_name }}" = "workflow_run" ]; then
-            NAME="${{ github.event.workflow_run.name }}"
-            CONCLUSION="${{ github.event.workflow_run.conclusion }}"
-            BRANCH="${{ github.event.workflow_run.head_branch }}"
-            ACTOR="${{ github.event.workflow_run.actor.login }}"
-            URL="${{ github.event.workflow_run.html_url }}"
-            if [ "$CONCLUSION" = "success" ]; then
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            if [ "$WF_CONCLUSION" = "success" ]; then
               STATUS="✅ Success"
-            elif [ "$CONCLUSION" = "failure" ]; then
+            elif [ "$WF_CONCLUSION" = "failure" ]; then
               STATUS="❌ Failed"
             else
-              STATUS="⏳ $CONCLUSION"
+              STATUS="⏳ $WF_CONCLUSION"
             fi
-            MSG="**$NAME** - $STATUS\nRepository: ${{ github.repository }}\nBranch: $BRANCH\nActor: $ACTOR\n[View Run]($URL)"
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            ACTION="${{ github.event.action }}"
-            PR="${{ github.event.pull_request.number }}"
-            TITLE="${{ github.event.pull_request.title }}"
-            ACTOR="${{ github.event.pull_request.user.login }}"
-            URL="${{ github.event.pull_request.html_url }}"
-            if [ "$ACTION" = "opened" ]; then
-              MSG="**Pull Request Opened** - #$PR\n$TITLE\nAuthor: $ACTOR\n[View PR]($URL)"
-            elif [ "$ACTION" = "closed" ]; then
-              if [ "${{ github.event.pull_request.merged }}" = "true" ]; then
-                MSG="**Pull Request Merged** - #$PR\n$TITLE\nMerged by: $ACTOR\n[View PR]($URL)"
+            MSG=$(printf '**%s** - %s\nRepository: %s\nBranch: %s\nActor: %s\n[View Run](%s)' \
+              "$WF_NAME" "$STATUS" "$REPO" "$WF_BRANCH" "$WF_ACTOR" "$WF_URL")
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ "$EVENT_ACTION" = "opened" ]; then
+              MSG=$(printf '**Pull Request Opened** - #%s\n%s\nAuthor: %s\n[View PR](%s)' \
+                "$PR_NUM" "$PR_TITLE" "$PR_ACTOR" "$PR_URL")
+            elif [ "$EVENT_ACTION" = "closed" ]; then
+              if [ "$PR_MERGED" = "true" ]; then
+                MSG=$(printf '**Pull Request Merged** - #%s\n%s\nMerged by: %s\n[View PR](%s)' \
+                  "$PR_NUM" "$PR_TITLE" "$PR_ACTOR" "$PR_URL")
               else
-                MSG="**Pull Request Closed** - #$PR\n$TITLE\nClosed by: $ACTOR\n[View PR]($URL)"
+                MSG=$(printf '**Pull Request Closed** - #%s\n%s\nClosed by: %s\n[View PR](%s)' \
+                  "$PR_NUM" "$PR_TITLE" "$PR_ACTOR" "$PR_URL")
               fi
-            elif [ "$ACTION" = "reopened" ]; then
-              MSG="**Pull Request Reopened** - #$PR\n$TITLE\nBy: $ACTOR\n[View PR]($URL)"
+            elif [ "$EVENT_ACTION" = "reopened" ]; then
+              MSG=$(printf '**Pull Request Reopened** - #%s\n%s\nBy: %s\n[View PR](%s)' \
+                "$PR_NUM" "$PR_TITLE" "$PR_ACTOR" "$PR_URL")
             else
-              MSG="**Pull Request $ACTION** - #$PR\n$TITLE\n[View PR]($URL)"
+              MSG=$(printf '**Pull Request %s** - #%s\n%s\n[View PR](%s)' \
+                "$EVENT_ACTION" "$PR_NUM" "$PR_TITLE" "$PR_URL")
             fi
-          elif [ "${{ github.event_name }}" = "push" ]; then
-            BRANCH="${{ github.ref_name }}"
-            ACTOR="${{ github.actor }}"
-            MSG="**Push to $BRANCH**\nRepository: ${{ github.repository }}\nBy: $ACTOR\n[View Commit](${{ github.event.head_commit.url }})"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            MSG=$(printf '**Push to %s**\nRepository: %s\nBy: %s\n[View Commit](%s)' \
+              "$REF_NAME" "$REPO" "$GH_ACTOR" "$COMMIT_URL")
           else
-            MSG="**${{ github.workflow }}**\nRepository: ${{ github.repository }}\nActor: ${{ github.actor }}"
+            MSG=$(printf '**%s**\nRepository: %s\nActor: %s' \
+              "$WORKFLOW" "$REPO" "$GH_ACTOR")
           fi
-          curl -H "Content-Type: application/json" -X POST -d "{\"content\":\"$MSG\"}" "$DISCORD_WEBHOOK"
+          PAYLOAD=$(jq -n --arg content "$MSG" '{content: $content}')
+          curl -fsSL -H "Content-Type: application/json" -X POST -d "$PAYLOAD" "$DISCORD_WEBHOOK"
