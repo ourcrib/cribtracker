@@ -141,9 +141,10 @@ run summary. Start there after a release; the writing is still manual.
 - `npm run docs:check` validates every block and warns after 60 days.
 - `npm run docs:release` prints the same checklist locally.
 
-The docs home (`site/src/content/docs/index.mdx`) also carries one `.ct-new`
-card for the latest release. Update it in the same pass. It is the front door;
-the page-level block is for someone who lands on the detail page.
+The docs home and `site/src/content/docs/whats-new.mdx` read
+the latest GitHub releases when the site builds. The release workflow refreshes
+that build automatically, so do not hand-edit a homepage release card. The
+page-level block remains a manual explanation for someone on the detail page.
 
 ## Lifecycle
 

@@ -7,6 +7,7 @@ hero:
 ---
 
 import FeatureCarousel from '../../components/FeatureCarousel.astro';
+import ReleaseFeed from '../../components/ReleaseFeed.astro';
 import mascot from '../../assets/mascot.svg';
 
 <div class="ct-hero-mascot not-content">
@@ -50,22 +51,11 @@ Same software, same features. Pick whichever fits your household.
 
 ## What's new
 
-<div class="ct-new not-content">
-	<div class="ct-new__body">
-		<div class="ct-new__top">
-			<span class="ct-new__chip">New in v2026.11.06</span>
-			<h3>An agent can read and log for your family</h3>
-		</div>
-		<p>CribTracker now exposes its operations over MCP, so an agent you run can read the household and log against it through the same validated routes as the web app — opening only your family's database, with no model running inside CribTracker. Mint a token under <strong>Settings → Agents → Agent access</strong> and paste the config into your client.</p>
-		<p class="ct-new__link">
-			<a href="./reference/agent-access/">Connect an agent →</a>
-			<span aria-hidden="true">·</span>
-			<a href="./guides/user-guide/">5-place nav &amp; start page (v2026.11.04) →</a>
-			<span aria-hidden="true">·</span>
-			<a href="./features/#reports">Reports daily series (v2026.11.03) →</a>
-		</p>
-	</div>
-</div>
+The latest release, pulled from the project's
+[GitHub releases](https://github.com/ourcrib/cribtracker/releases) when this
+page builds.
+
+<ReleaseFeed limit={1} compact />
 
 ## Help it keep going
 

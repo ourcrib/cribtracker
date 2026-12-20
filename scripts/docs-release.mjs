@@ -261,7 +261,6 @@ function release(tagArg) {
 	console.log('- [ ] Read the merged changes above and pick the one a reader would act on.');
 	console.log('- [ ] Add a `feature-update` block to the page that change lives on.');
 	console.log('- [ ] Replace the old block on that page; fold durable detail into the body.');
-	console.log('- [ ] Update the latest-release card in `site/src/content/docs/index.mdx`.');
 	console.log('- [ ] Run `npm run docs:check`, then open the docs PR.');
 	console.log('');
 	console.log('The writing rules are in `.agents/skills/feature-update/SKILL.md`.');

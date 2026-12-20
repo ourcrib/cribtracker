@@ -16,21 +16,24 @@ A release is a tag on `main`, cut by hand from the `Release` workflow in the
 schedule: a release is a claim that this commit is safe against someone's
 family data, and that is not a judgement a cron should make unattended.
 
-Cutting one does five things, in order:
+Cutting one does six things, in order:
 
 1. Tags the commit `v<date>` and creates a GitHub Release whose notes are
    generated from the pull requests merged since the previous tag.
-2. Builds and publishes `ghcr.io/ourcrib/cribtracker/{api,web}:v<date>` — an
+2. Dispatches a docs site build. The homepage and [What's new →](../whats-new/)
+   read the GitHub releases at build time, so the new notes appear without a
+   manual website edit.
+3. Builds and publishes `ghcr.io/ourcrib/cribtracker/{api,web}:v<date>` — an
    immutable pair of images — and moves `:latest` to it.
-3. Waits for those images to exist in the registry.
-4. Pins the hosted instance's manifests to the tag, in a separate
+4. Waits for those images to exist in the registry.
+5. Pins the hosted instance's manifests to the tag, in a separate
    infrastructure repository. Flux reconciles that repository into the cluster,
    so the release — not a pod restart — is what rolls production.
-5. Prints the release's merged pull requests and the docs feature-update
+6. Prints the release's merged pull requests and the docs feature-update
    checklist in the run summary, so the highlight is written from the release
    rather than from memory.
 
-Step 4 is deliberate, and it is the part that is easy to get wrong. A floating
+Step 5 is deliberate, and it is the part that is easy to get wrong. A floating
 tag on a Deployment looks automatic and is not: the tag is resolved when a pod
 is created, so a release that only moves `:latest` changes nothing until
 something recreates the pod. A release that pins a version rolls the cluster
@@ -73,10 +76,13 @@ makes a rollback honest rather than approximate.
 ## Release notes
 
 There is no `CHANGELOG.md`. The notes on the
-[releases page](https://github.com/ourcrib/cribtracker/releases) are generated from
-merged pull-request titles, deliberately: a hand-kept changelog drifts the
-moment someone forgets, and a stale changelog looks authoritative while being
-wrong.
+[GitHub releases page](https://github.com/ourcrib/cribtracker/releases) are
+generated from merged pull-request titles, deliberately: a hand-kept changelog
+drifts the moment someone forgets, and a stale changelog looks authoritative
+while being wrong. [What's new →](../whats-new/) presents those notes on this
+site, newest first. It reads them when the site builds; a release dispatches
+that build automatically. If GitHub is unreachable during a build, the site
+uses its last committed snapshot instead of failing.
 
 The trade is that generated notes list changes rather than explain them. That
 is why the docs carry a feature-update highlight: the notes stay the complete
@@ -98,8 +104,7 @@ live, and this checklist in the run summary. After the release:
 1. Pick the change a reader would act on from the notes.
 2. Add a `<!-- feature-update: v<date> -->` block to the page it changes.
 3. Replace the old block on that page; fold durable detail into the body.
-4. Update the latest-release card in `site/src/content/docs/index.mdx`.
-5. Run `npm run docs:check`, then open the docs PR.
+4. Run `npm run docs:check`, then open the docs PR.
 
 `npm run docs:check` fails on a marker with no close, a title that disagrees
 with its marker, or a tag that does not exist. It warns when a highlight is

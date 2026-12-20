@@ -2,6 +2,11 @@ name: Build and deploy CribTracker site
 
 on:
   workflow_dispatch:
+  # Refresh "What's new" for releases published by hand. Releases created by
+  # release.yml use workflow_dispatch because the default GITHUB_TOKEN does not
+  # trigger further workflows.
+  release:
+    types: [published]
   push:
     branches: [main]
     paths:
@@ -31,6 +36,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          # A release event points at its tag, which may be an older commit.
+          # Always publish the current site from main; PRs keep their merge ref.
+          ref: ${{ github.event_name == 'release' && 'main' || github.ref }}
           # The highlight check compares each marker's tag with a real one in
           # this repository. A shallow checkout has no tags to compare.
           fetch-depth: 0
@@ -61,6 +69,9 @@ jobs:
           # github.io project URL, which now only 301s here.
           SITE_BASE: /
           SITE_URL: https://www.cribtracker.ca
+          # The release feed is read at build time. The token lifts GitHub's
+          # anonymous API limit; offline builds use the committed snapshot.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run build
 
       - name: Upload Pages artifact

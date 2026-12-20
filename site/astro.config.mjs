@@ -142,6 +142,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Roadmap', slug: 'project/roadmap' },
 						{ label: 'Releases', slug: 'project/releases' },
+						{ label: "What's new", slug: 'whats-new' },
 						{ label: 'Contributing', slug: 'project/contributing' },
 						{ label: 'Support CribTracker', slug: 'support' },
 					],
