@@ -14,7 +14,7 @@ without the other is not a backup.
 ## 1. Back up the master key
 
 ```bash
-grep CRIBTRACKER_MASTER_KEY /path/to/nido/.env
+grep CRIBTRACKER_MASTER_KEY /path/to/cribtracker/.env
 ```
 
 Copy that value into a password manager, or somewhere with its own backup. Get
@@ -155,8 +155,9 @@ docker compose down && rm -rf ./data
 
 ## Also consider
 
-- **Photos are not encrypted at rest.** They are unencrypted files on disk,
-  protected only by authenticated, family-scoped routes. Include them in
-  encrypted-at-rest backups if the disk itself is not encrypted.
+- **Photos are encrypted at rest**, under the same per-family key as the
+  databases. A backup that includes `blobs/` is therefore encrypted too —
+  which is convenient, and is also one more reason the master key must never
+  live on the same disk as the backup. Each upload is capped at 25 MiB.
 - **Original EXIF is preserved**, including GPS. Strip it before uploading
   anything you would rather not keep.

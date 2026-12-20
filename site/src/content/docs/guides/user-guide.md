@@ -455,8 +455,9 @@ count rather than reading as one family per account.
 
 ### Theme
 
-CribTracker ships light and dark variants of **Forest**, **Sage**, **Slate**,
-**Espresso**, **Terracotta**, **Ocean**, and **Blush**. The picker sits in
+CribTracker ships light and dark variants of **Crib**, **Forest**, **Sage**,
+**Slate**, **Espresso**, **Terracotta**, **Ocean**, and **Blush** — eight
+palettes in all, with **Crib** as the default. The picker sits in
 the header, and your choice is applied before the page renders — so there is
 no flash of the default palette on load.
 

@@ -75,7 +75,7 @@ registry. Blob contents live as files under `blobs/`, outside the database.
 | Auth | JWT with a 30-day expiry, carrying `userId`, `email`, `familyId`, `role`. Never mint a token without an expiry; never trust a `familyId` from anywhere but a verified JWT. |
 | Query construction | Parameterized only. Every route uses `execute({ sql: '…', args: [...] })`. |
 | Body validation | Every mutating request body goes through `zod` before it touches the database. |
-| Uploads | MIME-validated (`mime.startsWith('image/')`) and scoped by `blobs.family_id`. Never trust a client-supplied filename or path. |
+| Uploads | MIME-validated — avatars and photos accept images only; record attachments accept images and documents (the real type is sniffed server-side, not taken from the request) — and every upload is capped at 25 MiB and scoped by `blobs.family_id`. Never trust a client-supplied filename or path. |
 | Bulk movement | `GET /families/:id/export` and `POST /families/:id/restore`, owner/admin-gated. Extend these rather than adding a parallel import path. |
 | Agent access | `POST /mcp` presents an opaque per-family token (not a JWT) and calls these same routes. See [Agent access (MCP)](./agent-access/). |
 
@@ -145,7 +145,7 @@ seam a future queue would slot into, is in
 ├── registry.db              # email → family routing, app settings
 ├── db/
 │   └── <familyId>.db        # one encrypted file per family
-└── blobs/                  # uploads (avatars + attachments; not encrypted)
+└── blobs/                  # uploads (avatars + attachments; encrypted at rest)
 ```
 
 The databases are never part of an image, so image builds and pulls carry no

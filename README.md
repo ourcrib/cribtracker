@@ -30,7 +30,7 @@ or follow development.
 - **Reports** — daily series for pumped volume, formula, and inventory use, overlayable and openable by day
 - **Export / restore** — move a family's whole dataset as JSON
 - **Offline queue** — writes made without a connection are queued and replayed
-- **Themes** — 7 palettes × light/dark, plus a custom theme editor
+- **Themes** — 8 palettes × light/dark, plus a custom theme editor
 
 ### The home, past the baby stage
 
@@ -55,8 +55,8 @@ physical world around the family:
   exists in the window — never a stored checkbox that could disagree with the
   log.
 
-Still ahead in the PRD: best-effort OCR on scanned documents, service
-providers (a small address book), and per-category schedule templates.
+Still ahead in the PRD: service providers (a small address book), and
+per-category schedule templates.
 
 ## Quick start
 
@@ -105,6 +105,7 @@ the data volume.
 | `LOG_FORMAT` | no | API log format: `json` or `pretty`. Defaults to `json` when stdout is a pipe, `pretty` on a terminal |
 | `NOTIFY_ENABLED` | no | Run the notification digest on a timer. Defaults to on. Turn off on all but one replica when running more than one |
 | `NOTIFY_INTERVAL_MINUTES` | no | How often the digest runs. Default `60`. Evaluating is cheap; email only goes out when something newly matches |
+| `INACTIVITY_RETIREMENT_ENABLED` | no | When set (`true`/`false`), pins the inactive-account retirement setting and locks the Admin panel toggle |
 
 Legacy installs may keep the `NIDO_MASTER_KEY` / `NIDO_DATA_DIR` /
 `NIDO_BLOB_DIR` spellings; each `CRIBTRACKER_*` variable reads its `NIDO_*`
@@ -139,7 +140,7 @@ so a log line cannot leak `CRIBTRACKER_MASTER_KEY` or a password hash.
 
 ## Development
 
-Requires Node.js 18+.
+Requires Node.js 22+.
 
 ```bash
 npm install          # installs the api and web workspaces
@@ -302,8 +303,8 @@ board's fields.
 
 Two directions at the moment: making the family tracking loop trustworthy, and
 the HOME modules ([PRD](docs/home-modules-prd.md)) — the registry, meters,
-schedules, and the maintenance log are in; documents/OCR, service providers,
-and templates are next. The
+schedules, maintenance log, and best-effort OCR on manuals and documents are
+in; service providers and templates are next. The
 [inventory management](https://github.com/ourcrib/cribtracker/issues/11) work —
 where stock is consumed by events you already record, and runout is forecast
 ahead of time — feeds the maintenance log, which consumes stock itself.

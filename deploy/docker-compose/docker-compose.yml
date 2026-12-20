@@ -7,21 +7,24 @@ services:
     ports:
       - "3000:3000"
     environment:
-      # NIDO_* names are kept here so existing Compose installs keep working and
-      # .env interpolation does not break on upgrade. Each CRIBTRACKER_* variable
-      # is also supported and falls back to its NIDO_* spelling (CRIBTRACKER_*
-      # wins when both are set), so you can migrate .env at your own pace.
-      # Required. Encrypts every per-family database via HKDF-SHA256; unset
-      # would fall back to a hardcoded key that is public in this repo.
+      # Each CRIBTRACKER_* variable may also be provided under its legacy
+      # NIDO_* spelling, so an existing .env keeps working and you can migrate
+      # names at your own pace. The CRIBTRACKER_* value wins when both are set.
+      # Required. Encrypts every per-family database via HKDF-SHA256; the API
+      # itself refuses to boot when neither spelling is set (there is no
+      # hardcoded fallback).
       # Generate with: openssl rand -hex 32
-      - NIDO_MASTER_KEY=${NIDO_MASTER_KEY:?set NIDO_MASTER_KEY in .env (openssl rand -hex 32)}
+      - CRIBTRACKER_MASTER_KEY=${CRIBTRACKER_MASTER_KEY:-}
+      - NIDO_MASTER_KEY=${NIDO_MASTER_KEY:-}
       # Holds registry.db, db/<familyId>.db and blobs/.
-      - NIDO_DATA_DIR=${NIDO_DATA_DIR:-/data}
+      - CRIBTRACKER_DATA_DIR=${CRIBTRACKER_DATA_DIR:-${NIDO_DATA_DIR:-/data}}
+      - NIDO_DATA_DIR=${NIDO_DATA_DIR:-${CRIBTRACKER_DATA_DIR:-/data}}
       - JWT_SECRET=${JWT_SECRET:?set JWT_SECRET in .env}
       - ADMIN_EMAIL=${ADMIN_EMAIL:-}
       - SIGNUP_ENABLED=${SIGNUP_ENABLED:-}
       - PUBLIC_URL=${PUBLIC_URL:-http://localhost:3001}
-      - NIDO_BLOB_DIR=${NIDO_BLOB_DIR:-/data/blobs}
+      - CRIBTRACKER_BLOB_DIR=${CRIBTRACKER_BLOB_DIR:-${NIDO_BLOB_DIR:-/data/blobs}}
+      - NIDO_BLOB_DIR=${NIDO_BLOB_DIR:-${CRIBTRACKER_BLOB_DIR:-/data/blobs}}
       # Log verbosity: debug | info | warn | error | silent. Unset means info.
       - LOG_LEVEL=${LOG_LEVEL:-info}
       # Unset lets the API pick json (piped) or pretty (TTY) for itself.

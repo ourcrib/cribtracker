@@ -25,8 +25,9 @@ It is written to be read, not to hide behind. If anything here is unclear,
 My CribTracker runs on hardware in **Canada**, and your data stays there. Each
 family's records live in their own encrypted database file — see the
 [security model](./reference/security/) for exactly what is encrypted and what
-is not. (The short honest version: databases are encrypted at rest; uploaded
-blobs are not, yet.)
+is not. (The short honest version: everything — databases and uploaded photos
+alike — is encrypted at rest; what is *not* yet stripped is the EXIF metadata
+inside a photo.)
 
 ## Every email we can send you
 

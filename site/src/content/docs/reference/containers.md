@@ -26,7 +26,7 @@ what makes `docker compose up -d` a safe upgrade.
 /data
 ├── registry.db            # email → family routing, app settings
 ├── db/<familyId>.db        # one encrypted file per family
-└── blobs/                # uploads (not encrypted at rest)
+└── blobs/                # uploads, encrypted at rest (25 MiB per file)
 ```
 
 `api/Dockerfile` copies only source (`src`, `tsconfig.json`, manifests) and
