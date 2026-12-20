@@ -59,6 +59,37 @@ describe('attachmentPreviewKind', () => {
 		expect(attachmentPreviewKind(attachment({ contentType: 'IMAGE/PNG' }))).toBe('image');
 		expect(attachmentPreviewKind(attachment({ contentType: 'Application/PDF' }))).toBe('pdf');
 	});
+
+	it('falls back to the filename extension when the type is empty', () => {
+		expect(attachmentPreviewKind(attachment({ contentType: '', filename: 'manual.pdf' }))).toBe('pdf');
+		expect(attachmentPreviewKind(attachment({ contentType: '', filename: 'notes.txt' }))).toBe('text');
+		expect(attachmentPreviewKind(attachment({ contentType: '', filename: 'data.csv' }))).toBe('text');
+		expect(attachmentPreviewKind(attachment({ contentType: '', filename: 'README.md' }))).toBe('text');
+		expect(attachmentPreviewKind(attachment({ contentType: '', filename: 'config.json' }))).toBe('text');
+		expect(attachmentPreviewKind(attachment({ contentType: '', filename: 'server.log' }))).toBe('text');
+	});
+
+	it('falls back to the filename extension for a generic octet-stream type', () => {
+		expect(attachmentPreviewKind(attachment({ contentType: 'application/octet-stream', filename: 'photo.png' }))).toBe('image');
+		expect(attachmentPreviewKind(attachment({ contentType: 'application/octet-stream', filename: 'clip.mp4' }))).toBe('video');
+		expect(attachmentPreviewKind(attachment({ contentType: 'application/octet-stream', filename: 'song.mp3' }))).toBe('audio');
+		expect(attachmentPreviewKind(attachment({ contentType: 'binary/octet-stream', filename: 'report.pdf' }))).toBe('pdf');
+	});
+
+	it('is case-insensitive on the filename extension', () => {
+		expect(attachmentPreviewKind(attachment({ contentType: '', filename: 'MANUAL.PDF' }))).toBe('pdf');
+		expect(attachmentPreviewKind(attachment({ contentType: '', filename: 'NOTES.TXT' }))).toBe('text');
+	});
+
+	it('still says other for an unknown extension or no filename', () => {
+		expect(attachmentPreviewKind(attachment({ contentType: '', filename: 'archive.zip' }))).toBe('other');
+		expect(attachmentPreviewKind(attachment({ contentType: '', filename: '' }))).toBe('other');
+		expect(attachmentPreviewKind(attachment({ contentType: '', filename: null }))).toBe('other');
+	});
+
+	it('prefers a specific declared type over the extension', () => {
+		expect(attachmentPreviewKind(attachment({ contentType: 'application/pdf', filename: 'x.txt' }))).toBe('pdf');
+	});
 });
 
 // ---------------------------------------------------------------------------

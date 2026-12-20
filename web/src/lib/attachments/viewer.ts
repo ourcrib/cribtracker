@@ -20,11 +20,44 @@ export const TEXT_PREVIEW_LIMIT_BYTES = 512 * 1024;
  * Classify one stored file for preview. The type comes from what the uploader
  * declared, so a tiny `image/` prefix match is the only practical test there;
  * everything exports a concrete type string so no content sniffing is needed.
+ * When the declared type is missing or generic (`application/octet-stream`),
+ * the lowercase filename extension is the fallback hint.
  */
 export function attachmentPreviewKind(attachment: {
 	contentType: string;
+	filename?: string | null;
 }): AttachmentPreviewKind {
-	const type = (attachment.contentType || '').toLowerCase();
+	let type = (attachment.contentType || '').toLowerCase();
+	if (!type || type === 'application/octet-stream' || type === 'binary/octet-stream') {
+		const ext = (attachment.filename ?? '').toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? '';
+		switch (ext) {
+			case 'pdf':
+				return 'pdf';
+			case 'txt':
+			case 'csv':
+			case 'md':
+			case 'json':
+			case 'log':
+				return 'text';
+			case 'png':
+			case 'jpg':
+			case 'jpeg':
+			case 'gif':
+			case 'webp':
+			case 'svg':
+				return 'image';
+			case 'mp3':
+			case 'wav':
+			case 'ogg':
+				return 'audio';
+			case 'mp4':
+			case 'webm':
+			case 'mov':
+				return 'video';
+			default:
+				break;
+		}
+	}
 	if (type.startsWith('image/')) return 'image';
 	if (type === 'application/pdf') return 'pdf';
 	if (type.startsWith('text/')) return 'text';

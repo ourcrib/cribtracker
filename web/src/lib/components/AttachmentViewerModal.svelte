@@ -36,12 +36,17 @@
 
 	let dialogEl: HTMLDivElement;
 
-	// Which file is showing. A writable index so Prev/Next can step, seeded
-	// (and re-seeded on open) from `startId` by the reactive block below.
+	// Which file is showing. A writable index so Prev/Next can step. It is
+	// seeded from `startId` exactly once per open (see the reactive block
+	// below) and clamped when the list length changes, but a parent passing a
+	// fresh `attachments` array must not snap the selection back to `startId`.
 	let current = 0;
-	$: {
+	let seededStartId: number | null | undefined = undefined;
+	$: if (startId !== seededStartId) {
+		seededStartId = startId;
 		current = clampIndex(startId != null ? indexOfAttachment(attachments, startId) : 0, attachments.length);
 	}
+	$: current = clampIndex(current, attachments.length);
 
 	$: attachment = attachments[current] ?? null;
 	$: kind = attachment ? attachmentPreviewKind(attachment) : 'other';
@@ -50,8 +55,11 @@
 	let objectUrl: string | null = null;
 	let loading = false;
 	let failed = false;
-	// The decoded text for a small text/CSV/JSON file; null otherwise.
+	// The decoded text preview; null while loading or for non-text files.
 	let textContent: string | null = null;
+	// Whether the text file was cut off at the preview limit, so the note says
+	// to download the full file.
+	let textTruncated = false;
 
 	function revoke() {
 		if (objectUrl) {
@@ -66,17 +74,22 @@
 
 	async function loadAttachment(a: AttachmentMeta) {
 		const token = ++loadToken;
+		// The kind is decided from this file alone — the reactive `kind` could
+		// change to the next file across the await below (rapid Prev/Next).
+		const aKind = attachmentPreviewKind(a);
 		revoke();
 		loading = true;
 		failed = false;
 		textContent = null;
+		textTruncated = false;
 		try {
 			const res = await attachmentsAPI.file(a.id);
 			if (token !== loadToken) return;
 			const blob = typedBlob(res.data as Blob, a.contentType);
 			objectUrl = URL.createObjectURL(blob);
-			if (kind === 'text' && blob.size <= TEXT_PREVIEW_LIMIT_BYTES) {
-				textContent = await blob.text();
+			if (aKind === 'text') {
+				textTruncated = blob.size > TEXT_PREVIEW_LIMIT_BYTES;
+				textContent = await blob.slice(0, TEXT_PREVIEW_LIMIT_BYTES).text();
 			}
 		} catch {
 			if (token !== loadToken) return;
@@ -152,7 +165,7 @@
 		<!-- Header -->
 		<div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-line-soft">
 			<div class="min-w-0">
-				<p class="font-semibold text-ink truncate">{attachment?.filename ?? 'File'}</p>
+				<p class="font-display font-semibold text-ink truncate">{attachment?.filename ?? 'File'}</p>
 				<p class="text-xs text-ink-soft">
 					{attachment ? formatFileSize(attachment.size) : ''}{attachment && attachment.size ? ' · ' : ''}{kindLabel}
 				</p>
@@ -181,7 +194,12 @@
 			{:else if attachment && objectUrl && kind === 'pdf'}
 				<iframe src={objectUrl} title={attachment.filename ?? 'PDF preview'} class="w-full h-[60vh] border-0" />
 			{:else if attachment && kind === 'text' && textContent !== null}
-				<pre class="text-xs text-ink whitespace-pre-wrap p-4 font-mono">{textContent}</pre>
+				<div class="p-4">
+					<pre class="text-xs text-ink whitespace-pre-wrap font-mono">{textContent}</pre>
+					{#if textTruncated}
+						<p class="text-[11px] text-ink-soft mt-2">Showing the first 512 KB — download to read the full file.</p>
+					{/if}
+				</div>
 			{:else if attachment && objectUrl && kind === 'audio'}
 				<div class="p-4 flex items-center justify-center">
 					<audio controls src={objectUrl} class="w-full" aria-label={attachment.filename ?? 'Audio preview'} />
@@ -192,9 +210,9 @@
 					<video controls src={objectUrl} class="w-full max-h-[60vh]" aria-label={attachment.filename ?? 'Video preview'} />
 				</div>
 			{:else if attachment}
-				<!-- A file there is no inline preview for (a binary, or text too
-				     large to read) — a summary card with the OCR excerpt when one
-				     is available, and the download as the way to open it. -->
+				<!-- A file there is no inline preview for (a binary) — a summary
+				     card with the OCR excerpt when one is available, and the
+				     download as the way to open it. -->
 				<div class="h-64 flex flex-col items-center justify-center gap-3 text-center p-4">
 					<div class="w-12 h-12 rounded-md bg-surface2 border border-line-soft flex items-center justify-center text-ink-soft">
 						<FileText class="w-6 h-6" aria-hidden="true" />
@@ -203,10 +221,9 @@
 						<p class="font-semibold text-ink">{attachment.filename ?? 'File'}</p>
 						<p class="text-xs text-ink-soft">{formatFileSize(attachment.size)}{attachment.size ? ' · ' : ''}{kindLabel}</p>
 					</div>
-					{#if kind === 'text' && !objectUrl}
-						<p class="text-xs text-ink-soft max-w-sm">This text file is too large to preview in-app. Download it to read it.</p>
-					{:else if attachment.ocrText}
-						<pre class="text-xs text-ink-soft whitespace-pre-wrap bg-surface2 border border-line-soft rounded-md p-2 max-h-28 overflow-y-auto max-w-full text-left w-full">{attachment.ocrText}</pre>
+					<p class="text-xs text-ink-soft max-w-sm">This file format can't be previewed in the browser — download it to open on your device.</p>
+					{#if attachment.ocrText}
+						<pre class="text-xs text-ink-soft whitespace-pre-wrap bg-surface2 border border-line-soft rounded-md p-2 max-h-24 overflow-y-auto max-w-full text-left w-full">{attachment.ocrText}</pre>
 					{/if}
 				</div>
 			{/if}
