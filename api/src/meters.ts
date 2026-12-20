@@ -56,7 +56,8 @@ export function validateMeterUnit(kind: MeterKind, unit: unknown): string | null
 export interface MeterRow {
 	id: number;
 	household_id: number;
-	asset_id: number;
+	asset_id: number | null;
+	home_id: number | null;
 	kind: string;
 	unit: string;
 	label: string | null;
@@ -99,7 +100,8 @@ export interface MeterEstimate {
 /** A meter, its recent readings, and where it is today. */
 export interface Meter {
 	id: number;
-	assetId: number;
+	assetId: number | null;
+	homeId: number | null;
 	kind: MeterKind;
 	unit: string;
 	label: string | null;
@@ -191,7 +193,8 @@ export function shapeMeter(row: MeterRow, readings: MeterReading[], today: strin
 	const newestFirst = [...readings].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
 	return {
 		id: Number(row.id),
-		assetId: Number(row.asset_id),
+		assetId: row.asset_id === null || row.asset_id === undefined ? null : Number(row.asset_id),
+		homeId: row.home_id === null || row.home_id === undefined ? null : Number(row.home_id),
 		kind: isMeterKind(row.kind) ? row.kind : 'count',
 		unit: String(row.unit),
 		label: row.label ?? null,

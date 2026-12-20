@@ -4,7 +4,7 @@
 // maintenance log (#68) hang off these rows.
 import api from './client';
 import type {
-	Asset, AssetCare, AssetCategoryId, DueItem, HomeAssetSearchResult, MaintenanceEntry, Meter, ReceiptHints, ReceiptOcrPreviewPage, Schedule, ScheduleCondition,
+	Asset, AssetCare, AssetCategoryId, CareNote, DueItem, HomeAssetSearchResult, MaintenanceEntry, Meter, ReceiptHints, ReceiptOcrPreviewPage, Schedule, ScheduleCondition,
 } from './types';
 
 export const assetsAPI = {
@@ -140,6 +140,15 @@ export const assetsAPI = {
 
 	/** Across every asset: overdue first, then due. */
 	due: () => api.get<{ today: string; items: DueItem[] }>('/home-assets/due'),
+
+	// --- Quick notes (#127) ---
+
+	notes: (assetId: number) => api.get<{ notes: CareNote[] }>(`/home-assets/${assetId}/notes`),
+	addNote: (assetId: number, data: { body: string; notedAt?: string }) =>
+		api.post<{ note: CareNote }>(`/home-assets/${assetId}/notes`, data),
+	updateNote: (noteId: number, data: { body: string; notedAt?: string }) =>
+		api.put<{ note: CareNote }>(`/home-assets/notes/${noteId}`, data),
+	deleteNote: (noteId: number) => api.delete(`/home-assets/notes/${noteId}`),
 
 	/**
 	 * The asset's cover photo, uploaded as multipart. Content-Type must be

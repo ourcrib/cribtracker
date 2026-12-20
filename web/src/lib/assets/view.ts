@@ -7,7 +7,7 @@
 // sort, how old the asset is) is testable on its own and cannot drift between
 // the two pages.
 
-import type { Asset, AssetCare, AssetCategoryId, ConditionState, DueItem, Meter } from '$lib/api/types';
+import type { Asset, AssetCare, AssetCategoryId, ConditionState, DueItem, HomeCare, Meter, Schedule } from '$lib/api/types';
 
 // ---------------------------------------------------------------------------
 // Due summary (registry cards)
@@ -29,13 +29,15 @@ export interface DueSummary {
  * due, but the top item is chosen by state here rather than by that ordering
  * so a later re-sort of the API response cannot silently change the card.
  */
-export function summarizeDueByAsset(items: DueItem[]): Map<number, DueSummary> {
-	const byAsset = new Map<number, DueSummary>();
+function summarizeByOwner(items: DueItem[], keyOf: (item: DueItem) => number | null): Map<number, DueSummary> {
+	const byOwner = new Map<number, DueSummary>();
 	for (const item of items) {
-		let summary = byAsset.get(item.assetId);
+		const key = keyOf(item);
+		if (key === null) continue;
+		let summary = byOwner.get(key);
 		if (!summary) {
 			summary = { overdueCount: 0, dueCount: 0, totalCount: 0, topItem: null };
-			byAsset.set(item.assetId, summary);
+			byOwner.set(key, summary);
 		}
 		summary.totalCount += 1;
 		if (item.state === 'overdue') {
@@ -47,7 +49,16 @@ export function summarizeDueByAsset(items: DueItem[]): Map<number, DueSummary> {
 			if (!summary.topItem) summary.topItem = item;
 		}
 	}
-	return byAsset;
+	return byOwner;
+}
+
+export function summarizeDueByAsset(items: DueItem[]): Map<number, DueSummary> {
+	return summarizeByOwner(items, (item) => item.assetId);
+}
+
+/** Group home-anchored due rows by home, for the residence cards on /home. */
+export function summarizeDueByHome(items: DueItem[]): Map<number, DueSummary> {
+	return summarizeByOwner(items, (item) => (item.targetType === 'home' ? item.homeId : null));
 }
 
 /** A due summary for one asset, or an empty one when nothing is recorded. */
@@ -76,6 +87,13 @@ export interface FilterAndSortOptions {
 	includeArchived?: boolean;
 	/** The per-asset due summaries, from `summarizeDueByAsset`. */
 	dueByAsset?: Map<number, DueSummary> | Record<number, DueSummary>;
+	/**
+	 * A search query: when non-empty, assets are narrowed to those whose own
+	 * fields match every token, or whose id is in `matchingAssetIds` (deep
+	 * snippet matches from maintenance, OCR, schedules or notes).
+	 */
+	query?: string;
+	matchingAssetIds?: ReadonlySet<number>;
 }
 
 type DueSource = Map<number, DueSummary> | Record<number, DueSummary> | undefined;
@@ -88,6 +106,29 @@ function summaryFor(source: DueSource, assetId: number): DueSummary | undefined 
 
 function isArchived(asset: Asset): boolean {
 	return asset.archivedAt !== null;
+}
+
+/** Every whitespace token in a query, lowercased. */
+function queryTokens(query?: string): string[] {
+	return (query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** Do all tokens appear in the asset's own fields? */
+function assetMatchesQuery(asset: Asset, tokens: string[]): boolean {
+	if (!tokens.length) return true;
+	const hay = [
+		asset.name,
+		asset.identity.manufacturer,
+		asset.identity.model,
+		asset.identity.modelYear,
+		asset.identity.serial,
+		asset.notes,
+		asset.category,
+	]
+		.filter((value) => value !== null && value !== undefined && value !== '')
+		.join(' ')
+		.toLowerCase();
+	return tokens.every((token) => hay.includes(token));
 }
 
 /** 0 = overdue, 1 = due, 2 = nothing outstanding. */
@@ -155,7 +196,11 @@ export function filterAndSortAssets(assets: Asset[], options: FilterAndSortOptio
 		sort = 'attention',
 		includeArchived = false,
 		dueByAsset,
+		query,
+		matchingAssetIds,
 	} = options;
+
+	const tokens = queryTokens(query);
 
 	const filtered = assets.filter((asset) => {
 		if (!includeArchived && isArchived(asset)) return false;
@@ -170,6 +215,11 @@ export function filterAndSortAssets(assets: Asset[], options: FilterAndSortOptio
 			const needsAttention = !!summary && (summary.overdueCount > 0 || summary.dueCount > 0);
 			if (status === 'attention' && !needsAttention) return false;
 			if (status === 'ok' && needsAttention) return false;
+		}
+		// A non-empty query narrows to assets matching the tokens directly, or
+		// appearing in the deep snippet matches (searchResults).
+		if (tokens.length && !assetMatchesQuery(asset, tokens) && !(matchingAssetIds?.has(asset.id) ?? false)) {
+			return false;
 		}
 		return true;
 	});
@@ -222,7 +272,7 @@ function meterDefaultLabel(meter: Meter): string {
 }
 
 /** The detail line for the condition that put a schedule in its current state. */
-function stateDetail(care: AssetCare, state: ConditionState): string | null {
+function stateDetail(care: { schedules: Schedule[] }, state: ConditionState): string | null {
 	const schedule = care.schedules.find((s) => s.archivedAt === null && s.status.state === state);
 	if (!schedule) return null;
 	const condition = schedule.status.conditions.find((c) => c.state === state);
@@ -267,6 +317,35 @@ export function assetKpis(care: AssetCare): AssetKpis {
 		lastServiced,
 		ownershipAge: ownershipAge(care.asset.acquiredAt, care.today),
 		manualHost: manualHost(care.asset.manualUrl),
+	};
+}
+
+// ---------------------------------------------------------------------------
+// Residence KPI derivation (the home care page, #126)
+// ---------------------------------------------------------------------------
+
+/** The at-a-glance facts for one home's care page. */
+export interface HomeKpis {
+	overdueCount: number;
+	dueCount: number;
+	nextScheduleDetail: string | null;
+	assetCount: number;
+	lastUpkeep: LastServiced | null;
+	spendTotal: number | null;
+	spendCount: number;
+}
+
+export function homeKpis(care: HomeCare): HomeKpis {
+	const activeSchedules = care.schedules.filter((s) => s.archivedAt === null);
+	const newest = care.entries[0] ?? null;
+	return {
+		overdueCount: activeSchedules.filter((s) => s.status.state === 'overdue').length,
+		dueCount: activeSchedules.filter((s) => s.status.state === 'due').length,
+		nextScheduleDetail: stateDetail(care, 'overdue') ?? stateDetail(care, 'due'),
+		assetCount: care.assets.length,
+		lastUpkeep: newest ? { task: newest.task, performedAt: newest.performedAt } : null,
+		spendTotal: care.rollup.total,
+		spendCount: care.rollup.count,
 	};
 }
 

@@ -1547,6 +1547,8 @@ const homeSchema = z.object({
 	address: z.string().trim().max(300).nullable().optional(),
 	timezone: timezoneSchema,
 	isPrimary: z.boolean().optional(),
+	/** Timeless residence facts: well tag #, municipal roll #, shutoff location. */
+	notes: z.string().max(2000).nullable().optional(),
 });
 
 const homeUpdateSchema = homeSchema.partial();
@@ -1584,11 +1586,11 @@ async function handleCreateHome(c: Context<AuthEnv>) {
 	})).rows[0] as any;
 	const first = Number(count?.n ?? 0) === 0;
 	const res = await db.execute({
-		sql: `INSERT INTO homes (household_id, name, kind, address, timezone, is_primary, created_at, updated_at)
-		      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		sql: `INSERT INTO homes (household_id, name, kind, address, timezone, is_primary, notes, created_at, updated_at)
+		      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		args: [
 			NAMESPACE_HOUSEHOLD_ID, body.name, body.kind, body.address ?? null, timezone,
-			first || body.isPrimary ? 1 : 0, isoNow(), isoNow(),
+			first || body.isPrimary ? 1 : 0, body.notes ?? null, isoNow(), isoNow(),
 		],
 	});
 	const id = Number(res.lastInsertRowid);
@@ -1608,7 +1610,7 @@ async function handleUpdateHome(c: Context<AuthEnv>) {
 	const body = (c.req as any).valid('json') as z.infer<typeof homeUpdateSchema>;
 	await db.execute({
 		sql: `UPDATE homes SET
-		        name = ?, kind = ?, address = ?, timezone = ?, is_primary = ?, updated_at = ?
+		        name = ?, kind = ?, address = ?, timezone = ?, is_primary = ?, notes = ?, updated_at = ?
 		      WHERE id = ? AND household_id = ?`,
 		args: [
 			body.name ?? previous.name,
@@ -1616,6 +1618,7 @@ async function handleUpdateHome(c: Context<AuthEnv>) {
 			body.address === undefined ? previous.address : (body.address ?? null),
 			body.timezone === undefined ? previous.timezone : (body.timezone ?? null),
 			body.isPrimary === undefined ? Number(previous.is_primary ?? 0) : (body.isPrimary ? 1 : 0),
+			body.notes === undefined ? previous.notes : (body.notes ?? null),
 			isoNow(), id, NAMESPACE_HOUSEHOLD_ID,
 		],
 	});
@@ -1646,6 +1649,47 @@ async function handleDeleteHome(c: Context<AuthEnv>) {
 	await db.execute({ sql: 'DELETE FROM member_homes WHERE home_id = ?', args: [id] });
 	if (home.picture && /^[0-9]+$/.test(String(home.picture))) {
 		await deleteAttachment(db, c.get('familyId'), Number(home.picture));
+	}
+	// Home care rows (issue #126): the cascade removes the home's meters,
+	// schedules, entries and notes, but the entries' consumed stock was already
+	// deducted from inventory — restore it, and drop the receipts and residence
+	// documents from the blob store before their rows go.
+	const now = isoNow();
+	const homeEntries = (await db.execute({
+		sql: 'SELECT id, performed_at FROM maintenance_entries WHERE home_id = ?',
+		args: [id],
+	})).rows as any[];
+	for (const entry of homeEntries) {
+		const entryId = Number(entry.id);
+		const consumed = (await db.execute({
+			sql: 'SELECT item_id, quantity FROM maintenance_consumed_items WHERE entry_id = ?',
+			args: [entryId],
+		})).rows as any[];
+		for (const line of consumed) {
+			await db.execute({
+				sql: `INSERT INTO inventory_adjustments (item_id, change, reason, note, created_by, created_at)
+				      VALUES (?, ?, 'correction', ?, ?, ?)`,
+				args: [Number(line.item_id), Number(line.quantity), 'Home deleted — stock restored', c.get('userId'), now],
+			});
+			await db.execute({
+				sql: 'UPDATE inventory_items SET quantity = quantity + ?, updated_at = ? WHERE id = ?',
+				args: [Number(line.quantity), now, Number(line.item_id)],
+			});
+		}
+		const entryAttachmentIds = (await db.execute({
+			sql: "SELECT id FROM attachments WHERE ref_type = 'maintenance' AND ref_id = ?",
+			args: [entryId],
+		})).rows.map((row: any) => Number(row.id));
+		for (const attachmentId of entryAttachmentIds) {
+			await deleteAttachment(db, c.get('familyId'), attachmentId).catch(() => {});
+		}
+	}
+	const homeDocIds = (await db.execute({
+		sql: "SELECT id FROM attachments WHERE ref_type = 'home' AND ref_id = ?",
+		args: [id],
+	})).rows.map((row: any) => Number(row.id));
+	for (const attachmentId of homeDocIds) {
+		await deleteAttachment(db, c.get('familyId'), attachmentId).catch(() => {});
 	}
 	await db.execute({ sql: 'DELETE FROM homes WHERE id = ? AND household_id = ?', args: [id, NAMESPACE_HOUSEHOLD_ID] });
 	// A deleted primary promotes the oldest survivor, so "exactly one
@@ -1731,6 +1775,7 @@ function shapeHome(row: any) {
 		timezone: row.timezone ?? null,
 		isPrimary: Number(row.is_primary ?? 0) === 1,
 		picture: row.picture && /^[0-9]+$/.test(String(row.picture)) ? Number(row.picture) : null,
+		notes: row.notes ?? null,
 	};
 }
 

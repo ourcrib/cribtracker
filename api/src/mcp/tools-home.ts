@@ -62,14 +62,23 @@ export function registerHomeTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'List meters',
       description:
-        'Meters (odometer, usage counters) and their schedule status, for one asset or every active asset. Readings are interpolated into a next-due estimate.',
+        'Meters (odometer, usage counters) and their schedule status, for one asset, one home, or every active asset. Readings are interpolated into a next-due estimate.',
       inputSchema: {
         assetId: z.number().int().positive().optional().describe('Limit to one asset id from list_assets'),
+        homeId: z.number().int().positive().optional().describe('Limit to one home id from list_homes (the home\'s own meters)'),
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ assetId }) => {
+    async ({ assetId, homeId }) => {
       try {
+        if (homeId) {
+          const { meters } = await fetchObject<{ meters: Record<string, unknown>[] }>(
+            ctx,
+            `/api/v1/homes/${homeId}/meters`,
+            'list_meters',
+          );
+          return jsonResult({ meters: (meters ?? []).map((m) => ({ homeId, ...m })) });
+        }
         const assets = assetId
           ? [{ id: assetId, name: String(assetId) } as RouteAsset]
           : await fetchActiveAssets(ctx);
@@ -118,18 +127,30 @@ export function registerHomeTools(server: McpServer, ctx: ToolContext): void {
         'What was done, when, what it cost and who did it — for one asset or every active asset, with a cost rollup per asset. Each entry includes its attached receipts and documents with the text extracted from them (OCR), and the log can be narrowed by asset category or a keyword query (e.g. "brake").',
       inputSchema: {
         assetId: z.number().int().positive().optional().describe('Limit to one asset id from list_assets'),
+        homeId: z.number().int().positive().optional().describe('Limit to one home id from list_homes (the home\'s own maintenance log)'),
         category: z.enum(['vehicle', 'appliance', 'hvac', 'structure', 'outdoor', 'other']).optional().describe('Limit to one asset category, e.g. vehicle'),
         query: z.string().optional().describe('Filter maintenance entries by keyword across task, notes, and OCR text of attached receipts/records (e.g. "brake")'),
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ assetId, category, query }) => {
+    async ({ assetId, homeId, category, query }) => {
       try {
+        const suffix = query ? `?q=${encodeURIComponent(query)}` : '';
+        if (homeId) {
+          const { entries, rollup } = await fetchObject<{ entries: Record<string, unknown>[]; rollup: unknown }>(
+            ctx,
+            `/api/v1/homes/${homeId}/maintenance${suffix}`,
+            'get_maintenance_log',
+          );
+          return jsonResult({
+            assets: [{ homeId, homeName: String(homeId), rollup, entries: (entries ?? []).map((e) => ({ homeId, ...e })) }],
+            entries: (entries ?? []).map((e) => ({ homeId, ...e })),
+          });
+        }
         let assets = assetId
           ? [{ id: assetId, name: String(assetId) } as RouteAsset]
           : await fetchActiveAssets(ctx);
         if (!assetId && category) assets = assets.filter((asset) => asset.category === category);
-        const suffix = query ? `?q=${encodeURIComponent(query)}` : '';
         const perAsset = await Promise.all(
           assets.map(async (asset) => {
             const { entries, rollup } = await fetchObject<{ entries: Record<string, unknown>[]; rollup: unknown }>(
@@ -196,17 +217,55 @@ export function registerHomeTools(server: McpServer, ctx: ToolContext): void {
     'list_inventory',
     {
       title: 'List inventory',
-      description: 'Consumable stock the family tracks (nappies, formula, filters) with current quantities and any low-stock alerts.',
+      description:
+        'Consumable stock the family tracks (nappies, formula, filters) with current quantities and any low-stock alerts. Narrow by a keyword query or a category.',
+      inputSchema: {
+        query: z.string().optional().describe('Keyword search across name, variant, category and notes'),
+        category: z.string().optional().describe('Limit to one category id, e.g. filters'),
+      },
       annotations: { readOnlyHint: true },
     },
-    async () => {
+    async ({ query, category }) => {
       try {
+        const qs = new URLSearchParams();
+        if (query) qs.set('q', query);
+        if (category) qs.set('category', category);
+        const suffix = qs.size ? `?${qs}` : '';
         const inv = await fetchObject<{ items: unknown[]; alerts: unknown[]; unknown?: unknown[] }>(
           ctx,
-          '/api/v1/inventory',
+          `/api/v1/inventory${suffix}`,
           'list_inventory',
         );
         return jsonResult({ items: inv.items ?? [], alerts: inv.alerts ?? [] });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  // ── Care notes ───────────────────────────────────────────────────────────
+  server.registerTool(
+    'list_care_notes',
+    {
+      title: 'List care notes',
+      description:
+        'The timestamped quick notes logged on one asset or one home (issue #127). Newest first.',
+      inputSchema: {
+        assetId: z.number().int().positive().optional().describe('The asset id from list_assets'),
+        homeId: z.number().int().positive().optional().describe('The home id from list_homes'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ assetId, homeId }) => {
+      try {
+        if (!assetId && !homeId) {
+          return { isError: true, content: [{ type: 'text' as const, text: 'Provide assetId or homeId.' }] };
+        }
+        const path = assetId
+          ? `/api/v1/home-assets/${assetId}/notes`
+          : `/api/v1/homes/${homeId}/notes`;
+        const { notes } = await fetchObject<{ notes: Record<string, unknown>[] }>(ctx, path, 'list_care_notes');
+        return jsonResult({ notes: notes ?? [] });
       } catch (err) {
         return toolError(err);
       }

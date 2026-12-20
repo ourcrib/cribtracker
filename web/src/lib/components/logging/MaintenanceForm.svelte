@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { createEventDispatcher, onDestroy } from 'svelte';
 	import { assetsAPI } from '$lib/api/assets';
+	import { homesAPI } from '$lib/api/homes';
 	import { attachmentsAPI } from '$lib/api/attachments';
 	import AttachmentGallery from './AttachmentGallery.svelte';
 	import type { InventoryItem, MaintenanceEntry, Meter, ReceiptOcrPreviewPage, Schedule } from '$lib/api/types';
@@ -11,7 +12,11 @@
 	// the loop reads: the date (schedules), the cost (rollups), and — when the
 	// work happened at the asset — the meter reading (meters). Inventory lines
 	// are optional and write through the same ledger the manual adjust does.
+	//
+	// Anchors to an asset (#68) or a home (#126); edits route through the same
+	// family-global entry id.
 	export let assetId: number;
+	export let homeId: number | null = null;
 	export let meters: Meter[] = [];
 	export let inventory: InventoryItem[] = [];
 	/** Prefill from a schedule's "Log it" action. */
@@ -92,7 +97,9 @@
 		scanningReceipt = true;
 		ocrNotice = '';
 		try {
-			const res = await assetsAPI.previewMaintenanceReceipt(assetId, files);
+			const res = homeId !== null
+				? await homesAPI.previewMaintenanceReceipt(homeId, files)
+				: await assetsAPI.previewMaintenanceReceipt(assetId, files);
 			// `pages` is index-aligned with `files`, so keep it for save().
 			previewedPages = res.data.pages;
 			if (!task.trim() && res.data.hints.task) task = res.data.hints.task;
@@ -182,16 +189,27 @@
 				dispatch('save');
 				return;
 			}
-			const created = await assetsAPI.logMaintenance(assetId, {
-				scheduleId: matchedScheduleId,
-				task: task.trim(),
-				performedAt,
-				// Empty means "not recorded", not free — the API stores null.
-				cost: costCents,
-				notes: notes.trim() || null,
-				meterReadings: meterReadings.length ? meterReadings : undefined,
-				consumedItems: consumedItems.length ? consumedItems : undefined,
-			});
+			const created = homeId !== null
+				? await homesAPI.logMaintenance(homeId, {
+					scheduleId: matchedScheduleId,
+					task: task.trim(),
+					performedAt,
+					// Empty means "not recorded", not free — the API stores null.
+					cost: costCents,
+					notes: notes.trim() || null,
+					meterReadings: meterReadings.length ? meterReadings : undefined,
+					consumedItems: consumedItems.length ? consumedItems : undefined,
+				})
+				: await assetsAPI.logMaintenance(assetId, {
+					scheduleId: matchedScheduleId,
+					task: task.trim(),
+					performedAt,
+					// Empty means "not recorded", not free — the API stores null.
+					cost: costCents,
+					notes: notes.trim() || null,
+					meterReadings: meterReadings.length ? meterReadings : undefined,
+					consumedItems: consumedItems.length ? consumedItems : undefined,
+				});
 			// The receipt is part of the story, so it is attached in the same
 			// save — awaited, so the photo is on the entry before the list
 			// reloads. A failure surfaces instead of being silently dropped.

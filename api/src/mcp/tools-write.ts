@@ -575,6 +575,44 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext): void {
     },
   );
 
+  // ── Care notes ─────────────────────────────────────────────────────────────
+  server.registerTool(
+    'add_care_note',
+    {
+      title: 'Add a care note',
+      description:
+        'Jot a quick, timestamped note on one asset or one home (issue #127). A note is separate from a maintenance entry: it never moves last-serviced or the cost rollup.',
+      inputSchema: {
+        assetId: z.number().int().positive().optional().describe('The asset id from list_assets'),
+        homeId: z.number().int().positive().optional().describe('The home id from list_homes'),
+        body: z.string().min(1).max(4000).describe('The note text'),
+        notedAt: dateOnly('The date of the note (YYYY-MM-DD; default: today)').optional(),
+      },
+      annotations: WRITE,
+    },
+    async (args) => {
+      try {
+        const { assetId, homeId, body, notedAt } = args as { assetId?: number; homeId?: number; body: string; notedAt?: string };
+        if (!assetId && !homeId) {
+          return { isError: true, content: [{ type: 'text' as const, text: 'Provide assetId or homeId.' }] };
+        }
+        const path = assetId ? `/api/v1/home-assets/${assetId}/notes` : `/api/v1/homes/${homeId}/notes`;
+        const payload: Record<string, unknown> = { body };
+        if (notedAt) payload.notedAt = notedAt;
+        const data = await callFamilyRoute<{ note: unknown }>({
+          ...ctx,
+          path,
+          method: 'POST',
+          body: payload,
+          tool: 'add_care_note',
+        });
+        return jsonResult({ note: data.note });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
   // ── Inventory ─────────────────────────────────────────────────────────────
   server.registerTool(
     'adjust_inventory',

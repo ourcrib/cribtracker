@@ -16,6 +16,7 @@
 	import AttachmentGallery from '$lib/components/logging/AttachmentGallery.svelte';
 	import AssetForm from '$lib/components/logging/AssetForm.svelte';
 	import AssetPicture from '$lib/components/AssetPicture.svelte';
+	import CareNotesCard from '$lib/components/logging/CareNotesCard.svelte';
 	import FeedbackToasts from '$lib/components/FeedbackToasts.svelte';
 	import { Copy, ExternalLink } from 'lucide-svelte';
 
@@ -664,6 +665,9 @@
 						<button type="button" class="h-9 mt-3 px-3 rounded-md border border-line text-sm text-ink-soft hover:text-ink" on:click={() => (showAssetForm = true)}>Add specs, serial or purchase details</button>
 					{/if}
 				</section>
+
+				<!-- Quick notes (#127) -->
+				<CareNotesCard {assetId} homeId={null} notes={care.notes ?? []} today={care.today} testId="asset-notes" />
 
 				<!-- Meters -->
 				<section class="bg-surface rounded-xl shadow-sm border border-line-soft p-4" data-testid="asset-meters">

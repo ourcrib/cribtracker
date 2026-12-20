@@ -59,7 +59,8 @@ const MAX_RECEIPT_FILES = 20;
 
 export interface Schedule {
 	id: number;
-	assetId: number;
+	assetId: number | null;
+	homeId: number | null;
 	task: string;
 	conditions: ScheduleCondition[];
 	match: 'any' | 'all';
@@ -73,7 +74,8 @@ export interface Schedule {
 interface ScheduleRow {
 	id: number;
 	household_id: number;
-	asset_id: number;
+	asset_id: number | null;
+	home_id: number | null;
 	task: string;
 	conditions: string;
 	match_mode: string;
@@ -93,6 +95,40 @@ async function familyContext(c: any): Promise<{ db: any; householdId: number } |
 	return householdId === null ? null : { db, householdId };
 }
 
+/** The asset and/or home a care row belongs to, in a safely-nullable shape. */
+function ownerOf(row: { asset_id: number | null | undefined; home_id: number | null | undefined }): { assetId: number | null; homeId: number | null } {
+	return {
+		assetId: row.asset_id === null || row.asset_id === undefined ? null : Number(row.asset_id),
+		homeId: row.home_id === null || row.home_id === undefined ? null : Number(row.home_id),
+	};
+}
+
+/** Load a care record's meters (and resolve its clock) whether it is asset- or home-anchored. */
+async function metersForOwner(db: any, owner: { assetId: number | null; homeId: number | null }): Promise<Meter[]> {
+	const today = await todayForOwner(db, owner.assetId, owner.homeId);
+	if (owner.assetId !== null) return loadMeters(db, owner.assetId, today);
+	return loadHomeMeters(db, owner.homeId!, today);
+}
+
+/** Meter ids on whichever owner the schedule/meter belongs to. */
+async function meterIdsForOwner(db: any, owner: { assetId: number | null; homeId: number | null }): Promise<Set<number>> {
+	const clause = owner.assetId !== null ? 'asset_id = ?' : 'home_id = ?';
+	const arg = owner.assetId !== null ? owner.assetId : owner.homeId!;
+	const rows = (await db.execute({ sql: `SELECT id FROM asset_meters WHERE ${clause}`, args: [arg] })).rows as any[];
+	return new Set(rows.map((row) => Number(row.id)));
+}
+
+/** Is this schedule anchored to the same owner (asset or home)? */
+async function scheduleBelongsToOwner(db: any, scheduleId: number, owner: { assetId: number | null; homeId: number | null }, householdId: number): Promise<boolean> {
+	const clause = owner.assetId !== null ? 'asset_id = ?' : 'home_id = ?';
+	const arg = owner.assetId !== null ? owner.assetId : owner.homeId!;
+	const res = await db.execute({
+		sql: `SELECT 1 FROM asset_schedules WHERE id = ? AND household_id = ? AND ${clause} LIMIT 1`,
+		args: [scheduleId, householdId, arg],
+	});
+	return res.rows.length > 0;
+}
+
 /**
  * Today, in the clock that applies to this asset.
  *
@@ -105,6 +141,33 @@ async function todayForAsset(db: any, asset: Pick<AssetRow, 'home_id'> | null): 
 	if (asset?.home_id != null) {
 		const res = await db.execute({ sql: 'SELECT timezone FROM homes WHERE id = ? LIMIT 1', args: [asset.home_id] });
 		stored = (res.rows[0] as any)?.timezone ?? null;
+	}
+	if (!stored) {
+		const res = await db.execute({ sql: 'SELECT timezone FROM family_settings WHERE family_id = ? LIMIT 1', args: [NAMESPACE_HOUSEHOLD_ID] });
+		stored = (res.rows[0] as any)?.timezone ?? null;
+	}
+	return todayIn(effectiveTimezone(stored) || DEFAULT_TIMEZONE);
+}
+
+/** A home's timezone column, or null when unset or the home is not found. */
+async function homeTimezone(db: any, homeId: number | null): Promise<string | null> {
+	if (homeId == null) return null;
+	const res = await db.execute({ sql: 'SELECT timezone FROM homes WHERE id = ? LIMIT 1', args: [homeId] });
+	return ((res.rows[0] as any)?.timezone as string) ?? null;
+}
+
+/**
+ * Today, in the clock that applies to a care record's owner.
+ *
+ * A record may belong to a home directly (homeId set, assetId null) or to an
+ * asset (which may itself live at a home with its own timezone). The same
+ * precedence the asset path uses: the home's own zone, else the family's.
+ */
+async function todayForOwner(db: any, assetId: number | null, homeId: number | null): Promise<string> {
+	let stored = await homeTimezone(db, homeId);
+	if (!stored && assetId != null) {
+		const asset = (await db.execute({ sql: 'SELECT home_id FROM home_assets WHERE id = ? LIMIT 1', args: [assetId] })).rows[0] as any;
+		stored = await homeTimezone(db, asset?.home_id ?? null);
 	}
 	if (!stored) {
 		const res = await db.execute({ sql: 'SELECT timezone FROM family_settings WHERE family_id = ? LIMIT 1', args: [NAMESPACE_HOUSEHOLD_ID] });
@@ -145,9 +208,18 @@ function receiptOcrLanguage(form: FormData, fallback: string): { language: strin
 // ---------------------------------------------------------------------------
 
 async function loadMeters(db: any, assetId: number, today: string): Promise<Meter[]> {
+	return loadMetersWhere(db, 'asset_id', assetId, today);
+}
+
+/** A home's meters — the water meter, the solar export (issue #126). */
+async function loadHomeMeters(db: any, homeId: number, today: string): Promise<Meter[]> {
+	return loadMetersWhere(db, 'home_id', homeId, today);
+}
+
+async function loadMetersWhere(db: any, ownerColumn: 'asset_id' | 'home_id', ownerId: number, today: string): Promise<Meter[]> {
 	const meters = (await db.execute({
-		sql: 'SELECT * FROM asset_meters WHERE asset_id = ? ORDER BY id',
-		args: [assetId],
+		sql: `SELECT * FROM asset_meters WHERE ${ownerColumn} = ? ORDER BY id`,
+		args: [ownerId],
 	})).rows as unknown as MeterRow[];
 	if (!meters.length) return [];
 	const readings = (await db.execute({
@@ -237,7 +309,8 @@ function shapeSchedule(row: ScheduleRow, today: string, meters: Map<number, Mete
 	});
 	return {
 		id: Number(row.id),
-		assetId: Number(row.asset_id),
+		assetId: row.asset_id === null || row.asset_id === undefined ? null : Number(row.asset_id),
+		homeId: row.home_id === null || row.home_id === undefined ? null : Number(row.home_id),
 		task: String(row.task),
 		conditions,
 		match,
@@ -260,27 +333,52 @@ async function loadSchedules(db: any, assetId: number, today: string, meters: Me
 	return rows.map((row) => shapeSchedule(row, today, lookup, context));
 }
 
+/** A home's recurring obligations (issue #126): same rules, anchored to homes. */
+async function loadHomeSchedules(db: any, homeId: number, today: string, meters: Meter[]): Promise<Schedule[]> {
+	const rows = (await db.execute({
+		sql: `SELECT * FROM asset_schedules WHERE home_id = ?
+		      ORDER BY archived_at IS NOT NULL, task COLLATE NOCASE, id`,
+		args: [homeId],
+	})).rows as unknown as ScheduleRow[];
+	if (!rows.length) return [];
+	const context = await scheduleContext(db, rows.map((row) => Number(row.id)));
+	const lookup = meterLookup(meters);
+	return rows.map((row) => shapeSchedule(row, today, lookup, context));
+}
+
 async function loadSchedule(db: any, scheduleId: number, householdId: number): Promise<Schedule | null> {
 	const row = (await db.execute({
 		sql: 'SELECT * FROM asset_schedules WHERE id = ? AND household_id = ? LIMIT 1',
 		args: [scheduleId, householdId],
 	})).rows[0] as ScheduleRow | undefined;
 	if (!row) return null;
-	const asset = await assetFor(db, Number(row.asset_id), householdId);
-	const today = await todayForAsset(db, asset);
-	const meters = await loadMeters(db, Number(row.asset_id), today);
+	const assetId = row.asset_id === null || row.asset_id === undefined ? null : Number(row.asset_id);
+	const homeId = row.home_id === null || row.home_id === undefined ? null : Number(row.home_id);
+	const today = await todayForOwner(db, assetId, homeId);
+	const meters = assetId !== null
+		? await loadMeters(db, assetId, today)
+		: await loadHomeMeters(db, homeId!, today);
 	const context = await scheduleContext(db, [scheduleId]);
 	return shapeSchedule(row, today, meterLookup(meters), context);
 }
 
 async function loadEntries(db: any, assetId: number): Promise<MaintenanceEntry[]> {
+	return loadEntriesWhere(db, 'asset_id', assetId);
+}
+
+/** A home's maintenance log — water tests, septic pump-outs, repairs. */
+async function loadHomeEntries(db: any, homeId: number): Promise<MaintenanceEntry[]> {
+	return loadEntriesWhere(db, 'home_id', homeId);
+}
+
+async function loadEntriesWhere(db: any, ownerColumn: 'asset_id' | 'home_id', ownerId: number): Promise<MaintenanceEntry[]> {
 	const rows = (await db.execute({
 		// Every entry, because the cost rollup is a total and a capped list
 		// would make it quietly wrong. A family's maintenance history is
 		// small by nature; rendering it all is the honest choice.
-		sql: `SELECT * FROM maintenance_entries WHERE asset_id = ?
+		sql: `SELECT * FROM maintenance_entries WHERE ${ownerColumn} = ?
 		      ORDER BY performed_at DESC, id DESC`,
-		args: [assetId],
+		args: [ownerId],
 	})).rows as unknown as MaintenanceEntryRow[];
 	if (!rows.length) return [];
 	const entryIds = rows.map((row) => Number(row.id));
@@ -338,6 +436,73 @@ async function loadAttachments(db: any, assetId: number) {
 		args: [assetId, assetId],
 	})).rows;
 	return rows.map(shapeAttachment);
+}
+
+/** Every file hanging off one home: its own documents plus its entries' receipts. */
+async function loadHomeAttachments(db: any, homeId: number) {
+	const rows = (await db.execute({
+		sql: `SELECT id, subject_id, ref_type, ref_id, filename, content_type, size, ocr_text, ocr_status, ocr_language, created_at, created_by
+		      FROM attachments
+		      WHERE (ref_type = 'home' AND ref_id = ?)
+		         OR (ref_type = 'maintenance' AND ref_id IN (SELECT id FROM maintenance_entries WHERE home_id = ?))
+		      ORDER BY created_at DESC`,
+		args: [homeId, homeId],
+	})).rows;
+	return rows.map(shapeAttachment);
+}
+
+// ---------------------------------------------------------------------------
+// Care notes (#127): timestamped quick observations, never cost or "serviced".
+// ---------------------------------------------------------------------------
+
+interface CareNoteRow {
+	id: number;
+	household_id: number;
+	asset_id: number | null;
+	home_id: number | null;
+	body: string;
+	noted_at: string;
+	created_by: string | null;
+	created_at: string | null;
+	updated_at: string | null;
+}
+
+/** A quick note as the API shows it. */
+function shapeNote(row: CareNoteRow) {
+	return {
+		id: Number(row.id),
+		assetId: row.asset_id === null || row.asset_id === undefined ? null : Number(row.asset_id),
+		homeId: row.home_id === null || row.home_id === undefined ? null : Number(row.home_id),
+		body: String(row.body),
+		notedAt: datePart(String(row.noted_at)),
+		createdBy: row.created_by ?? null,
+		createdAt: row.created_at ?? null,
+		updatedAt: row.updated_at ?? null,
+	};
+}
+
+async function loadNotes(db: any, assetId: number): Promise<ReturnType<typeof shapeNote>[]> {
+	const rows = (await db.execute({
+		sql: 'SELECT * FROM home_care_notes WHERE asset_id = ? ORDER BY noted_at DESC, id DESC',
+		args: [assetId],
+	})).rows as unknown as CareNoteRow[];
+	return rows.map(shapeNote);
+}
+
+async function loadHomeNotes(db: any, homeId: number): Promise<ReturnType<typeof shapeNote>[]> {
+	const rows = (await db.execute({
+		sql: 'SELECT * FROM home_care_notes WHERE home_id = ? ORDER BY noted_at DESC, id DESC',
+		args: [homeId],
+	})).rows as unknown as CareNoteRow[];
+	return rows.map(shapeNote);
+}
+
+async function noteById(db: any, id: number, householdId: number): Promise<CareNoteRow | null> {
+	const row = (await db.execute({
+		sql: 'SELECT * FROM home_care_notes WHERE id = ? AND household_id = ? LIMIT 1',
+		args: [id, householdId],
+	})).rows[0] as CareNoteRow | undefined;
+	return row ?? null;
 }
 
 /** Drop attachment rows and their encrypted bytes together. */
@@ -524,9 +689,8 @@ careRoutes.patch('/meters/:meterId{[0-9]+}', zValidator('json', updateMeterSchem
 		args: [unit, label, new Date().toISOString(), meter.id, ctx.householdId],
 	});
 
-	const asset = await assetFor(ctx.db, Number(meter.asset_id), ctx.householdId);
-	const today = await todayForAsset(ctx.db, asset);
-	const meters = await loadMeters(ctx.db, Number(meter.asset_id), today);
+	const owner = ownerOf(meter);
+	const meters = await metersForOwner(ctx.db, owner);
 	return c.json({ meter: meters.find((m) => m.id === Number(meter.id)) ?? null });
 });
 
@@ -543,8 +707,8 @@ careRoutes.post('/meters/:meterId{[0-9]+}/readings', zValidator('json', readingS
 		args: [Number(c.req.param('meterId')), ctx.householdId],
 	})).rows[0] as MeterRow | undefined;
 	if (!meter) return c.json({ error: 'Meter not found' }, 404);
-	const asset = await assetFor(ctx.db, Number(meter.asset_id), ctx.householdId);
-	const today = await todayForAsset(ctx.db, asset);
+	const owner = ownerOf(meter);
+	const today = await todayForOwner(ctx.db, owner.assetId, owner.homeId);
 	const body = c.req.valid('json');
 	const recordedAt = body.recordedAt ?? today;
 
@@ -554,7 +718,7 @@ careRoutes.post('/meters/:meterId{[0-9]+}/readings', zValidator('json', readingS
 		      VALUES (?, ?, ?, ?, 'manual', ?)`,
 		args: [ctx.householdId, meter.id, body.value, recordedAt, c.get('userId')],
 	});
-	const meters = await loadMeters(ctx.db, Number(meter.asset_id), today);
+	const meters = await metersForOwner(ctx.db, owner);
 	return c.json({ meter: meters.find((m) => m.id === Number(meter.id)) ?? null }, 201);
 });
 
@@ -644,7 +808,7 @@ careRoutes.put('/schedules/:scheduleId{[0-9]+}', zValidator('json', updateSchedu
 	const conditions = body.conditions
 		? (body.conditions as ScheduleCondition[])
 		: parseScheduleConditions(previous.conditions);
-	const error = validateScheduleConditions(conditions, await assetMeterIds(ctx.db, Number(previous.asset_id)));
+	const error = validateScheduleConditions(conditions, await meterIdsForOwner(ctx.db, ownerOf(previous)));
 	if (error) return c.json({ error }, 400);
 
 	await ctx.db.execute({
@@ -851,6 +1015,59 @@ async function entryFor(db: any, id: number, householdId: number): Promise<Maint
 	);
 }
 
+/**
+ * Write one maintenance entry against either an asset or a home, with the same
+ * schedule/meter/stock validation and the same ledger writes the route used to
+ * do inline. The owner decides which column carries the anchor and which meter
+ * and schedule set is in scope — this is the one place "a schedule from a
+ * different owner would make what's due lie" is enforced.
+ */
+async function createMaintenanceEntry(
+	ctx: { db: any; householdId: number },
+	owner: { assetId: number | null; homeId: number | null },
+	body: z.infer<typeof createEntrySchema>,
+	userId: string,
+): Promise<{ error?: string; code?: 400 | 404; entry?: MaintenanceEntry | null }> {
+	if (body.scheduleId != null) {
+		if (!(await scheduleBelongsToOwner(ctx.db, body.scheduleId, owner, ctx.householdId))) {
+			return { error: 'Schedule not found on this asset', code: 404 };
+		}
+	}
+	const meterIds = await meterIdsForOwner(ctx.db, owner);
+	for (const reading of body.meterReadings ?? []) {
+		if (!meterIds.has(reading.meterId)) return { error: 'Meter not found on this asset', code: 404 };
+	}
+	const stock = await stockLines(ctx.db, body.consumedItems ?? []);
+	if (stock.error) return { error: stock.error, code: 400 };
+
+	const ownerColumn = owner.assetId !== null ? 'asset_id' : 'home_id';
+	const ownerId = owner.assetId !== null ? owner.assetId : owner.homeId;
+	const now = new Date().toISOString();
+	const inserted = await ctx.db.execute({
+		sql: `INSERT INTO maintenance_entries
+		      (household_id, ${ownerColumn}, schedule_id, task, performed_at, cost, notes, created_by)
+		      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		args: [
+			ctx.householdId, ownerId, body.scheduleId ?? null, body.task, body.performedAt,
+			body.cost ?? null, body.notes ?? null, userId,
+		],
+	});
+	const entryId = Number((inserted as any).lastInsertRowid);
+
+	for (const reading of body.meterReadings ?? []) {
+		await ctx.db.execute({
+			sql: `INSERT INTO asset_meter_readings
+			      (household_id, meter_id, value, recorded_at, source, maintenance_entry_id, created_by)
+			      VALUES (?, ?, ?, ?, 'maintenance', ?, ?)`,
+			args: [ctx.householdId, reading.meterId, reading.value, body.performedAt, entryId, userId],
+		});
+	}
+	for (const line of stock.lines) {
+		await consumeLine(ctx.db, entryId, ctx.householdId, line, userId, now);
+	}
+	return { entry: await entryFor(ctx.db, entryId, ctx.householdId) };
+}
+
 careRoutes.get('/:id{[0-9]+}/maintenance', async (c) => {
 	const ctx = await familyContext(c);
 	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
@@ -890,49 +1107,9 @@ careRoutes.post('/:id{[0-9]+}/maintenance', zValidator('json', createEntrySchema
 	if (!asset) return c.json({ error: 'Asset not found' }, 404);
 
 	const body = c.req.valid('json');
-	// A schedule from another asset would make "what's due" lie, so it is a
-	// validation error rather than a silent unlink.
-	if (body.scheduleId != null) {
-		const schedule = (await ctx.db.execute({
-			sql: 'SELECT 1 FROM asset_schedules WHERE id = ? AND asset_id = ? AND household_id = ? LIMIT 1',
-			args: [body.scheduleId, asset.id, ctx.householdId],
-		})).rows[0];
-		if (!schedule) return c.json({ error: 'Schedule not found on this asset' }, 404);
-	}
-	const meterIds = await assetMeterIds(ctx.db, Number(asset.id));
-	for (const reading of body.meterReadings ?? []) {
-		if (!meterIds.has(reading.meterId)) return c.json({ error: 'Meter not found on this asset' }, 404);
-	}
-	const stock = await stockLines(ctx.db, body.consumedItems ?? []);
-	if (stock.error) return c.json({ error: stock.error }, 400);
-
-	const now = new Date().toISOString();
-	const inserted = await ctx.db.execute({
-		sql: `INSERT INTO maintenance_entries
-		      (household_id, asset_id, schedule_id, task, performed_at, cost, notes, created_by)
-		      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		args: [
-			ctx.householdId, asset.id, body.scheduleId ?? null, body.task, body.performedAt,
-			body.cost ?? null, body.notes ?? null, c.get('userId'),
-		],
-	});
-	const entryId = Number((inserted as any).lastInsertRowid);
-
-	// The odometer read at the oil change is part of the same story: one form,
-	// one save, and the meter is current without a second visit to the app.
-	for (const reading of body.meterReadings ?? []) {
-		await ctx.db.execute({
-			sql: `INSERT INTO asset_meter_readings
-			      (household_id, meter_id, value, recorded_at, source, maintenance_entry_id, created_by)
-			      VALUES (?, ?, ?, ?, 'maintenance', ?, ?)`,
-			args: [ctx.householdId, reading.meterId, reading.value, body.performedAt, entryId, c.get('userId')],
-		});
-	}
-	for (const line of stock.lines) {
-		await consumeLine(ctx.db, entryId, ctx.householdId, line, c.get('userId'), now);
-	}
-
-	return c.json({ entry: await entryFor(ctx.db, entryId, ctx.householdId) }, 201);
+	const result = await createMaintenanceEntry(ctx, { assetId: Number(asset.id), homeId: null }, body, c.get('userId'));
+	if (result.error) return c.json({ error: result.error }, result.code ?? 400);
+	return c.json({ entry: result.entry }, 201);
 });
 
 // ---------------------------------------------------------------------------
@@ -953,9 +1130,16 @@ function collectFormFiles(form: FormData): File[] {
 
 /** This asset's live schedules, the names a receipt might match. */
 async function activeSchedules(db: any, assetId: number): Promise<Array<{ id: number; task: string }>> {
+	return activeOwnerSchedules(db, { assetId, homeId: null });
+}
+
+/** The live schedules on an asset or a home, the names a receipt might match. */
+async function activeOwnerSchedules(db: any, owner: { assetId: number | null; homeId: number | null }): Promise<Array<{ id: number; task: string }>> {
+	const column = owner.assetId !== null ? 'asset_id' : 'home_id';
+	const arg = owner.assetId !== null ? owner.assetId : owner.homeId!;
 	return (await db.execute({
-		sql: 'SELECT id, task FROM asset_schedules WHERE asset_id = ? AND archived_at IS NULL',
-		args: [assetId],
+		sql: `SELECT id, task FROM asset_schedules WHERE ${column} = ? AND archived_at IS NULL`,
+		args: [arg],
 	})).rows as unknown as Array<{ id: number; task: string }>;
 }
 
@@ -1163,11 +1347,9 @@ careRoutes.put('/maintenance/:entryId{[0-9]+}', zValidator('json', updateEntrySc
 
 	const body = c.req.valid('json');
 	if (body.scheduleId != null) {
-		const schedule = (await ctx.db.execute({
-			sql: 'SELECT 1 FROM asset_schedules WHERE id = ? AND asset_id = ? AND household_id = ? LIMIT 1',
-			args: [body.scheduleId, previous.asset_id, ctx.householdId],
-		})).rows[0];
-		if (!schedule) return c.json({ error: 'Schedule not found on this asset' }, 404);
+		if (!(await scheduleBelongsToOwner(ctx.db, body.scheduleId, ownerOf(previous), ctx.householdId))) {
+			return c.json({ error: 'Schedule not found on this asset' }, 404);
+		}
 	}
 
 	await ctx.db.execute({
@@ -1267,6 +1449,7 @@ careRoutes.get('/:id{[0-9]+}/care', async (c) => {
 		entries,
 		rollup: costRollup(entries),
 		attachments: await loadAttachments(ctx.db, Number(asset.id)),
+		notes: await loadNotes(ctx.db, Number(asset.id)),
 	});
 });
 
@@ -1350,27 +1533,30 @@ careRoutes.get('/search', async (c) => {
 		sql: `SELECT * FROM home_assets WHERE ${clauses.join(' AND ')} ORDER BY name COLLATE NOCASE, id`,
 		args,
 	})).rows as unknown as AssetRow[];
-	if (!assetRows.length) return c.json({ query: trimmed, results: [] });
 
 	const assets = assetRows.map(shapeAsset);
 	const assetById = new Map(assets.map((asset) => [asset.id, asset]));
 	const assetIds = assets.map((asset) => asset.id);
 	const placeholders = assetIds.map(() => '?').join(', ');
 
-	const entryRows = (await ctx.db.execute({
-		sql: `SELECT * FROM maintenance_entries WHERE asset_id IN (${placeholders})
-		      ORDER BY performed_at DESC, id DESC`,
-		args: assetIds,
-	})).rows as unknown as MaintenanceEntryRow[];
+	const entryRows = assetIds.length
+		? ((await ctx.db.execute({
+			sql: `SELECT * FROM maintenance_entries WHERE asset_id IN (${placeholders})
+			      ORDER BY performed_at DESC, id DESC`,
+			args: assetIds,
+		})).rows as unknown as MaintenanceEntryRow[])
+		: [];
 
-	const attachmentRows = (await ctx.db.execute({
-		sql: `SELECT id, subject_id, ref_type, ref_id, filename, content_type, size, ocr_text, ocr_status, ocr_language, created_at, created_by
-		      FROM attachments
-		      WHERE (ref_type = 'asset' AND ref_id IN (${placeholders}))
-		         OR (ref_type = 'maintenance' AND ref_id IN (SELECT id FROM maintenance_entries WHERE asset_id IN (${placeholders})))
-		      ORDER BY created_at DESC`,
-		args: [...assetIds, ...assetIds],
-	})).rows as any[];
+	const attachmentRows = assetIds.length
+		? ((await ctx.db.execute({
+			sql: `SELECT id, subject_id, ref_type, ref_id, filename, content_type, size, ocr_text, ocr_status, ocr_language, created_at, created_by
+			      FROM attachments
+			      WHERE (ref_type = 'asset' AND ref_id IN (${placeholders}))
+			         OR (ref_type = 'maintenance' AND ref_id IN (SELECT id FROM maintenance_entries WHERE asset_id IN (${placeholders})))
+			      ORDER BY created_at DESC`,
+			args: [...assetIds, ...assetIds],
+		})).rows as any[])
+		: [];
 
 	const entryAttachments = new Map<number, any[]>();
 	const assetAttachments = new Map<number, any[]>();
@@ -1387,11 +1573,13 @@ careRoutes.get('/search', async (c) => {
 		}
 	}
 
-	const scheduleRows = (await ctx.db.execute({
-		sql: `SELECT id, asset_id, task FROM asset_schedules
-		      WHERE household_id = ? AND archived_at IS NULL AND asset_id IN (${placeholders})`,
-		args: [ctx.householdId, ...assetIds],
-	})).rows as any[];
+	const scheduleRows = assetIds.length
+		? ((await ctx.db.execute({
+			sql: `SELECT id, asset_id, task FROM asset_schedules
+			      WHERE household_id = ? AND archived_at IS NULL AND asset_id IN (${placeholders})`,
+			args: [ctx.householdId, ...assetIds],
+		})).rows as any[])
+		: [];
 
 	const results: any[] = [];
 
@@ -1549,7 +1737,218 @@ careRoutes.get('/search', async (c) => {
 		});
 	}
 
-	const rank: Record<string, number> = { maintenance: 0, document: 1, schedule: 2, asset: 3 };
+	// 5. Homes themselves and their care records (#126), then quick notes (#127).
+
+	const homeIdNum = homeIdParam && Number.isFinite(Number(homeIdParam)) ? Number(homeIdParam) : null;
+	const homeClauseSql = ['household_id = ?'];
+	const homeClauseArgs: any[] = [ctx.householdId];
+	if (homeIdNum) {
+		homeClauseSql.push('id = ?');
+		homeClauseArgs.push(homeIdNum);
+	}
+	const homeRows = (await ctx.db.execute({
+		sql: `SELECT * FROM homes WHERE ${homeClauseSql.join(' AND ')} ORDER BY name COLLATE NOCASE, id`,
+		args: homeClauseArgs,
+	})).rows as any[];
+	const homeIds = homeRows.map((home) => Number(home.id));
+	const homeById = new Map(homeRows.map((home) => [Number(home.id), home]));
+
+	const homeContext = (home: any): string =>
+		[home.name, home.kind, home.address].filter((v) => Boolean(v)).join(' ').toLowerCase();
+
+	// Homes whose name/kind/address matches.
+	for (const home of homeRows) {
+		const own = homeContext(home);
+		if (!tokens.every((token) => own.includes(token))) continue;
+		results.push({
+			kind: 'home',
+			targetType: 'home',
+			assetId: null,
+			homeId: Number(home.id),
+			homeName: String(home.name),
+			assetName: String(home.name),
+			assetCategory: 'other',
+			identity: { manufacturer: null, model: null, modelYear: null, serial: null },
+			entry: null,
+			schedule: null,
+			attachments: [],
+			matchedIn: ['home'],
+			snippet: [home.name, home.kind, home.address].filter(Boolean).join(' · ') || String(home.name),
+		});
+	}
+
+	if (homeIds.length) {
+		const homePlaceholders = homeIds.map(() => '?').join(', ');
+
+		// Home maintenance entries.
+		const homeEntryRows = (await ctx.db.execute({
+			sql: `SELECT * FROM maintenance_entries WHERE home_id IN (${homePlaceholders}) ORDER BY performed_at DESC, id DESC`,
+			args: homeIds,
+		})).rows as unknown as MaintenanceEntryRow[];
+		const homeEntryAttachments = new Map<number, any[]>();
+		const homeEntryPlaceholders = homeEntryRows.map(() => '?').join(', ');
+		if (homeEntryRows.length) {
+			const attRows = (await ctx.db.execute({
+				sql: `SELECT id, subject_id, ref_type, ref_id, filename, content_type, size, ocr_text, ocr_status, ocr_language, created_at, created_by
+				      FROM attachments WHERE ref_type = 'maintenance' AND ref_id IN (${homeEntryPlaceholders}) ORDER BY created_at DESC`,
+				args: homeEntryRows.map((row) => Number(row.id)),
+			})).rows as any[];
+			for (const row of attRows) {
+				const list = homeEntryAttachments.get(Number(row.ref_id)) ?? [];
+				list.push(shapeAttachment(row));
+				homeEntryAttachments.set(Number(row.ref_id), list);
+			}
+		}
+		for (const row of homeEntryRows) {
+			const home = homeById.get(Number(row.home_id))!;
+			const attachments = homeEntryAttachments.get(Number(row.id)) ?? [];
+			const taskText = String(row.task ?? '');
+			const notesText = String(row.notes ?? '');
+			const ocrText = attachments.map((att) => String(att.ocrText ?? '')).join(' ');
+			const filenameText = attachments.map((att) => String(att.filename ?? '')).join(' ');
+			const entryText = [taskText, notesText, datePart(String(row.performed_at)), ocrText, filenameText].filter(Boolean).join(' ');
+			const combined = `${homeContext(home)} ${entryText}`.toLowerCase();
+			if (!tokens.every((token) => combined.includes(token))) continue;
+			if (!tokensIn(entryText, tokens).length) continue;
+			const matchedIn: string[] = [];
+			if (tokensIn(taskText, tokens).length) matchedIn.push('task');
+			if (tokensIn(notesText, tokens).length) matchedIn.push('notes');
+			if (tokensIn(ocrText, tokens).length) matchedIn.push('ocr');
+			if (tokensIn(filenameText, tokens).length) matchedIn.push('filename');
+			const snippet = matchedIn.includes('ocr')
+				? buildSnippet(String(attachments.find((att) => tokensIn(String(att.ocrText ?? ''), tokens).length)?.ocrText ?? ''), tokens)
+				: matchedIn.includes('notes') ? buildSnippet(notesText, tokens) : buildSnippet(taskText, tokens);
+			results.push({
+				kind: 'maintenance',
+				targetType: 'home',
+				assetId: null,
+				homeId: Number(home.id),
+				homeName: String(home.name),
+				assetName: String(home.name),
+				assetCategory: 'other',
+				identity: { manufacturer: null, model: null, modelYear: null, serial: null },
+				entry: {
+					id: Number(row.id),
+					task: String(row.task),
+					performedAt: datePart(String(row.performed_at)),
+					cost: row.cost === null || row.cost === undefined ? null : Number(row.cost),
+					notes: row.notes ?? null,
+					scheduleId: row.schedule_id === null || row.schedule_id === undefined ? null : Number(row.schedule_id),
+				},
+				schedule: null,
+				attachments,
+				matchedIn,
+				snippet,
+			});
+		}
+
+		// Home schedules.
+		const homeScheduleRows = (await ctx.db.execute({
+			sql: `SELECT id, home_id, task FROM asset_schedules WHERE household_id = ? AND archived_at IS NULL AND home_id IN (${homePlaceholders})`,
+			args: [ctx.householdId, ...homeIds],
+		})).rows as any[];
+		for (const row of homeScheduleRows) {
+			const home = homeById.get(Number(row.home_id));
+			if (!home) continue;
+			const taskText = String(row.task ?? '');
+			if (!tokens.every((token) => `${homeContext(home)} ${taskText}`.toLowerCase().includes(token))) continue;
+			if (!tokensIn(taskText, tokens).length) continue;
+			results.push({
+				kind: 'schedule',
+				targetType: 'home',
+				assetId: null,
+				homeId: Number(home.id),
+				homeName: String(home.name),
+				assetName: String(home.name),
+				assetCategory: 'other',
+				identity: { manufacturer: null, model: null, modelYear: null, serial: null },
+				entry: null,
+				schedule: { id: Number(row.id), task: taskText },
+				attachments: [],
+				matchedIn: ['schedule'],
+				snippet: taskText,
+			});
+		}
+
+		// Home documents (ref_type='home'), excluding the cover picture marker.
+		const homeDocRows = (await ctx.db.execute({
+			sql: `SELECT id, subject_id, ref_type, ref_id, filename, content_type, size, ocr_text, ocr_status, ocr_language, created_at, created_by
+			      FROM attachments WHERE ref_type = 'home' AND ref_id IN (${homePlaceholders}) ORDER BY created_at DESC`,
+			args: homeIds,
+		})).rows as any[];
+		const homePictureMarkers = new Set(homeRows.filter((h) => h.picture && /^[0-9]+$/.test(String(h.picture))).map((h) => Number(h.picture)));
+		for (const att of homeDocRows) {
+			if (homePictureMarkers.has(Number(att.id))) continue;
+			const home = homeById.get(Number(att.ref_id));
+			if (!home) continue;
+			const filenameText = String(att.filename ?? '');
+			const ocrText = String(att.ocr_text ?? '');
+			const ownMatches = tokensIn(`${filenameText} ${ocrText}`, tokens);
+			if (!ownMatches.length) continue;
+			if (!tokens.every((token) => `${homeContext(home)} ${filenameText} ${ocrText}`.toLowerCase().includes(token))) continue;
+			const matchedIn: string[] = [];
+			if (tokensIn(ocrText, tokens).length) matchedIn.push('ocr');
+			if (tokensIn(filenameText, tokens).length) matchedIn.push('filename');
+			results.push({
+				kind: 'document',
+				targetType: 'home',
+				assetId: null,
+				homeId: Number(home.id),
+				homeName: String(home.name),
+				assetName: String(home.name),
+				assetCategory: 'other',
+				identity: { manufacturer: null, model: null, modelYear: null, serial: null },
+				entry: null,
+				schedule: null,
+				attachments: [shapeAttachment(att)],
+				matchedIn: matchedIn.length ? matchedIn : ['filename'],
+				snippet: matchedIn.includes('ocr') ? buildSnippet(ocrText, tokens) : filenameText,
+			});
+		}
+	}
+
+	// 6. Quick notes (#127): asset notes and home notes, always a 'note' hit.
+	const noteOwnerClauses: string[] = [];
+	const noteOwnerArgs: any[] = [];
+	if (assetIds.length) {
+		noteOwnerClauses.push(`asset_id IN (${assetIds.map(() => '?').join(', ')})`);
+		noteOwnerArgs.push(...assetIds);
+	}
+	if (homeIds.length) {
+		noteOwnerClauses.push(`home_id IN (${homeIds.map(() => '?').join(', ')})`);
+		noteOwnerArgs.push(...homeIds);
+	}
+	if (noteOwnerClauses.length) {
+		const noteRows = (await ctx.db.execute({
+			sql: `SELECT * FROM home_care_notes WHERE household_id = ? AND (${noteOwnerClauses.join(' OR ')}) ORDER BY noted_at DESC, id DESC`,
+			args: [ctx.householdId, ...noteOwnerArgs],
+		})).rows as unknown as CareNoteRow[];
+		for (const row of noteRows) {
+			const bodyText = String(row.body ?? '');
+			if (!tokens.every((token) => bodyText.toLowerCase().includes(token))) continue;
+			const isHome = row.asset_id === null || row.asset_id === undefined;
+			const ownerId = isHome ? Number(row.home_id) : Number(row.asset_id);
+			const ownerName = isHome ? String(homeById.get(ownerId)?.name ?? 'Home') : String(assetById.get(ownerId)?.name ?? 'Asset');
+			results.push({
+				kind: 'note',
+				targetType: isHome ? 'home' : 'asset',
+				assetId: isHome ? null : ownerId,
+				homeId: isHome ? ownerId : null,
+				homeName: isHome ? ownerName : null,
+				assetName: ownerName,
+				assetCategory: 'other',
+				identity: { manufacturer: null, model: null, modelYear: null, serial: null },
+				entry: null,
+				schedule: null,
+				note: { id: Number(row.id), body: bodyText, notedAt: datePart(String(row.noted_at)) },
+				attachments: [],
+				matchedIn: ['note'],
+				snippet: buildSnippet(bodyText, tokens),
+			});
+		}
+	}
+
+	const rank: Record<string, number> = { maintenance: 0, document: 1, schedule: 2, asset: 3, home: 4, note: 5 };
 	results.sort((a, b) => {
 		const diff = (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9);
 		if (diff !== 0) return diff;
@@ -1566,35 +1965,51 @@ careRoutes.get('/search', async (c) => {
 });
 
 /**
- * "What's due" across every asset — the HOME dashboard surface.
+ * "What's due" across every asset and every home — the HOME dashboard surface.
  *
  * Overdue first, then due, each by how close it is. One row per schedule, with
- * the asset named so the card can link straight to it.
+ * the owner (asset or home) named so the card can link straight to it. A home's
+ * own schedules are evaluated exactly like an asset's — the home is the anchor,
+ * not a stand-in asset.
  */
 careRoutes.get('/due', async (c) => {
 	const ctx = await familyContext(c);
 	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+
+	const familyToday = await todayForAsset(ctx.db, null);
 
 	const assets = (await ctx.db.execute({
 		sql: `SELECT id, name, home_id FROM home_assets
 		      WHERE household_id = ? AND archived_at IS NULL ORDER BY name COLLATE NOCASE`,
 		args: [ctx.householdId],
 	})).rows as any[];
-	if (!assets.length) return c.json({ today: await todayForAsset(ctx.db, null), items: [] });
+	const homes = (await ctx.db.execute({
+		sql: `SELECT id, name, timezone FROM homes WHERE household_id = ? ORDER BY id`,
+		args: [ctx.householdId],
+	})).rows as any[];
 
 	const assetIds = assets.map((asset) => Number(asset.id));
-	const placeholders = assetIds.map(() => '?').join(', ');
+	const homeIds = homes.map((home) => Number(home.id));
+
+	const empty = () => c.json({ today: familyToday, items: [] });
+	if (!assetIds.length && !homeIds.length) return empty();
+
 	const scheduleRows = (await ctx.db.execute({
 		sql: `SELECT * FROM asset_schedules
-		      WHERE household_id = ? AND archived_at IS NULL AND asset_id IN (${placeholders})
+		      WHERE household_id = ? AND archived_at IS NULL
+		        AND (${assetIds.length ? `asset_id IN (${assetIds.map(() => '?').join(', ')})` : '0'}
+		             ${homeIds.length ? `OR home_id IN (${homeIds.map(() => '?').join(', ')})` : ''})
 		      ORDER BY task COLLATE NOCASE`,
-		args: [ctx.householdId, ...assetIds],
+		args: [ctx.householdId, ...assetIds, ...homeIds],
 	})).rows as unknown as ScheduleRow[];
-	if (!scheduleRows.length) return c.json({ today: await todayForAsset(ctx.db, null), items: [] });
+	if (!scheduleRows.length) return empty();
 
 	const meters = (await ctx.db.execute({
-		sql: `SELECT * FROM asset_meters WHERE asset_id IN (${placeholders}) ORDER BY id`,
-		args: assetIds,
+		sql: `SELECT * FROM asset_meters
+		      WHERE ${assetIds.length ? `asset_id IN (${assetIds.map(() => '?').join(', ')})` : '0'}
+		         ${homeIds.length ? `OR home_id IN (${homeIds.map(() => '?').join(', ')})` : ''}
+		      ORDER BY id`,
+		args: [...assetIds, ...homeIds],
 	})).rows as unknown as MeterRow[];
 	const readings = meters.length
 		? ((await ctx.db.execute({
@@ -1628,27 +2043,37 @@ careRoutes.get('/due', async (c) => {
 
 	const context = await scheduleContext(ctx.db, scheduleRows.map((row) => Number(row.id)));
 	const assetById = new Map(assets.map((asset) => [Number(asset.id), asset]));
+	const homeById = new Map(homes.map((home) => [Number(home.id), home]));
 	// A cabin in another province has its own "today". Resolve each home once
 	// rather than pretending the family's clock is the only one.
-	const familyToday = await todayForAsset(ctx.db, null);
-	const todayByHome = new Map<number | null, string>();
-	todayByHome.set(null, familyToday);
+	const todayByHome = new Map<number | null, string>([[null, familyToday]]);
+	for (const home of homes) {
+		todayByHome.set(Number(home.id), await todayForOwner(ctx.db, null, Number(home.id)));
+	}
 	for (const asset of assets) {
 		const homeId = asset.home_id === null || asset.home_id === undefined ? null : Number(asset.home_id);
-		if (!todayByHome.has(homeId)) todayByHome.set(homeId, await todayForAsset(ctx.db, { home_id: homeId } as AssetRow));
+		if (!todayByHome.has(homeId)) todayByHome.set(homeId, await todayForOwner(ctx.db, Number(asset.id), homeId));
 	}
 
 	const items = scheduleRows
 		.map((row) => {
-			const asset = assetById.get(Number(row.asset_id));
-			const homeId = asset?.home_id === null || asset?.home_id === undefined ? null : Number(asset.home_id);
-			const today = todayByHome.get(homeId) ?? familyToday;
+			const rowAssetId = row.asset_id === null || row.asset_id === undefined ? null : Number(row.asset_id);
+			const rowHomeId = row.home_id === null || row.home_id === undefined ? null : Number(row.home_id);
+			const isHome = rowAssetId === null && rowHomeId !== null;
+			const asset = isHome ? null : assetById.get(rowAssetId!);
+			const home = isHome ? homeById.get(rowHomeId!) : undefined;
+			// The clock to evaluate on: a home schedule uses its own home; an
+			// asset schedule uses the asset's residence (or the family's).
+			const clockHomeId = isHome ? rowHomeId : (asset?.home_id === null || asset?.home_id === undefined ? null : Number(asset.home_id));
+			const today = todayByHome.get(clockHomeId) ?? familyToday;
 			const schedule = shapeSchedule(row, today, lookup, context);
 			return {
 				scheduleId: schedule.id,
-				assetId: Number(row.asset_id),
-				assetName: String(asset?.name ?? 'Asset'),
-				homeId,
+				targetType: isHome ? 'home' : 'asset',
+				assetId: isHome ? null : rowAssetId,
+				homeId: isHome ? rowHomeId : clockHomeId,
+				homeName: isHome ? String(home?.name ?? 'Home') : null,
+				assetName: isHome ? String(home?.name ?? 'Home') : String(asset?.name ?? 'Asset'),
 				task: schedule.task,
 				state: schedule.status.state,
 				dueAt: schedule.status.dueAt,
@@ -1668,4 +2093,348 @@ careRoutes.get('/due', async (c) => {
 	return c.json({ today: familyToday, items });
 });
 
+// ---------------------------------------------------------------------------
+// Care notes (#127): timestamped quick notes on assets and homes.
+// ---------------------------------------------------------------------------
+
+const createNoteSchema = z.object({
+	body: z.string().trim().min(1).max(4000),
+	notedAt: z.string().regex(DATE_ONLY, 'Use a calendar date (YYYY-MM-DD)').optional(),
+});
+
+const updateNoteSchema = z.object({
+	body: z.string().trim().min(1).max(4000),
+	notedAt: z.string().regex(DATE_ONLY, 'Use a calendar date (YYYY-MM-DD)').optional(),
+});
+
+async function addNote(
+	db: any,
+	householdId: number,
+	owner: { assetId: number | null; homeId: number | null },
+	body: string,
+	notedAt: string,
+	userId: string,
+) {
+	const inserted = await db.execute({
+		sql: 'INSERT INTO home_care_notes (household_id, asset_id, home_id, body, noted_at, created_by) VALUES (?, ?, ?, ?, ?, ?)',
+		args: [householdId, owner.assetId, owner.homeId, body, notedAt, userId],
+	});
+	const row = await noteById(db, Number((inserted as any).lastInsertRowid), householdId);
+	return row ? shapeNote(row) : null;
+}
+
+careRoutes.get('/:id{[0-9]+}/notes', async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const asset = await assetFor(ctx.db, Number(c.req.param('id')), ctx.householdId);
+	if (!asset) return c.json({ error: 'Asset not found' }, 404);
+	return c.json({ notes: await loadNotes(ctx.db, Number(asset.id)) });
+});
+
+careRoutes.post('/:id{[0-9]+}/notes', zValidator('json', createNoteSchema), async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const asset = await assetFor(ctx.db, Number(c.req.param('id')), ctx.householdId);
+	if (!asset) return c.json({ error: 'Asset not found' }, 404);
+	const body = c.req.valid('json');
+	const today = await todayForOwner(ctx.db, Number(asset.id), null);
+	const note = await addNote(ctx.db, ctx.householdId, { assetId: Number(asset.id), homeId: null }, body.body, body.notedAt ?? today, c.get('userId'));
+	return c.json({ note }, 201);
+});
+
+careRoutes.put('/notes/:noteId{[0-9]+}', zValidator('json', updateNoteSchema), async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const row = await noteById(ctx.db, Number(c.req.param('noteId')), ctx.householdId);
+	if (!row) return c.json({ error: 'Note not found' }, 404);
+	const body = c.req.valid('json');
+	await ctx.db.execute({
+		sql: 'UPDATE home_care_notes SET body = ?, noted_at = ?, updated_at = ? WHERE id = ? AND household_id = ?',
+		args: [body.body, body.notedAt ?? datePart(String(row.noted_at)), new Date().toISOString(), Number(row.id), ctx.householdId],
+	});
+	return c.json({ note: shapeNote((await noteById(ctx.db, Number(row.id), ctx.householdId))!) });
+});
+
+careRoutes.delete('/notes/:noteId{[0-9]+}', async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const row = await noteById(ctx.db, Number(c.req.param('noteId')), ctx.householdId);
+	if (!row) return c.json({ error: 'Note not found' }, 404);
+	await ctx.db.execute({ sql: 'DELETE FROM home_care_notes WHERE id = ? AND household_id = ?', args: [Number(row.id), ctx.householdId] });
+	return c.json({ deleted: true });
+});
+
+// ---------------------------------------------------------------------------
+// The home care loop (#126): a residence gets the exact same care surface an
+// asset does — meters, schedules, maintenance, receipts, documents, notes —
+// anchored to `homes(id)` directly, never to a stand-in asset row.
+// ---------------------------------------------------------------------------
+
+const homeLifeRoutes = new Hono<AuthEnv>();
+
+function shapeHomeForCare(row: any) {
+	return {
+		id: Number(row.id),
+		name: String(row.name),
+		kind: row.kind ?? 'residence',
+		address: row.address ?? null,
+		timezone: row.timezone ?? null,
+		isPrimary: Number(row.is_primary ?? 0) === 1,
+		picture: row.picture && /^[0-9]+$/.test(String(row.picture)) ? Number(row.picture) : null,
+		notes: row.notes ?? null,
+	};
+}
+
+async function homeRow(db: any, id: number, householdId: number) {
+	const res = await db.execute({ sql: 'SELECT * FROM homes WHERE id = ? AND household_id = ? LIMIT 1', args: [id, householdId] });
+	return (res.rows[0] as any | undefined) ?? null;
+}
+
+homeLifeRoutes.get('/:id{[0-9]+}/care', async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const home = await homeRow(ctx.db, Number(c.req.param('id')), ctx.householdId);
+	if (!home) return c.json({ error: 'Home not found' }, 404);
+	const homeId = Number(home.id);
+	const today = await todayForOwner(ctx.db, null, homeId);
+	const [meters, entries] = await Promise.all([
+		loadHomeMeters(ctx.db, homeId, today),
+		loadHomeEntries(ctx.db, homeId),
+	]);
+	const schedules = await loadHomeSchedules(ctx.db, homeId, today, meters);
+	const assets = (await ctx.db.execute({
+		sql: 'SELECT * FROM home_assets WHERE household_id = ? AND home_id = ? AND archived_at IS NULL ORDER BY name COLLATE NOCASE, id',
+		args: [ctx.householdId, homeId],
+	})).rows as unknown as AssetRow[];
+	const attachments = await loadHomeAttachments(ctx.db, homeId);
+	const pictureMarker = home.picture && /^[0-9]+$/.test(String(home.picture)) ? Number(home.picture) : null;
+	return c.json({
+		today,
+		home: shapeHomeForCare(home),
+		assets: assets.map(shapeAsset),
+		meters,
+		schedules,
+		entries,
+		rollup: costRollup(entries),
+		attachments: attachments.filter((a: any) => pictureMarker === null || a.id !== pictureMarker),
+		notes: await loadHomeNotes(ctx.db, homeId),
+	});
+});
+
+homeLifeRoutes.get('/:id{[0-9]+}/meters', async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const home = await homeRow(ctx.db, Number(c.req.param('id')), ctx.householdId);
+	if (!home) return c.json({ error: 'Home not found' }, 404);
+	const today = await todayForOwner(ctx.db, null, Number(home.id));
+	return c.json({ meters: await loadHomeMeters(ctx.db, Number(home.id), today) });
+});
+
+homeLifeRoutes.post('/:id{[0-9]+}/meters', zValidator('json', createMeterSchema), async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const home = await homeRow(ctx.db, Number(c.req.param('id')), ctx.householdId);
+	if (!home) return c.json({ error: 'Home not found' }, 404);
+	const body = c.req.valid('json');
+	const unitError = validateMeterUnit(body.kind, body.unit);
+	if (unitError) return c.json({ error: unitError }, 400);
+	const existing = await ctx.db.execute({
+		sql: 'SELECT 1 FROM asset_meters WHERE home_id = ? AND kind = ? LIMIT 1',
+		args: [Number(home.id), body.kind],
+	});
+	if (existing.rows.length) return c.json({ error: `This home already has a ${body.kind} meter.` }, 400);
+	const inserted = await ctx.db.execute({
+		sql: 'INSERT INTO asset_meters (household_id, home_id, kind, unit, label) VALUES (?, ?, ?, ?, ?)',
+		args: [ctx.householdId, Number(home.id), body.kind, body.unit.trim(), body.label ?? null],
+	});
+	const row = (await ctx.db.execute({ sql: 'SELECT * FROM asset_meters WHERE id = ?', args: [Number((inserted as any).lastInsertRowid)] })).rows[0] as MeterRow;
+	const today = await todayForOwner(ctx.db, null, Number(home.id));
+	return c.json({ meter: shapeMeter(row, [], today) }, 201);
+});
+
+homeLifeRoutes.get('/:id{[0-9]+}/schedules', async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const home = await homeRow(ctx.db, Number(c.req.param('id')), ctx.householdId);
+	if (!home) return c.json({ error: 'Home not found' }, 404);
+	const today = await todayForOwner(ctx.db, null, Number(home.id));
+	const meters = await loadHomeMeters(ctx.db, Number(home.id), today);
+	return c.json({ schedules: await loadHomeSchedules(ctx.db, Number(home.id), today, meters) });
+});
+
+homeLifeRoutes.post('/:id{[0-9]+}/schedules', zValidator('json', createScheduleSchema), async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const home = await homeRow(ctx.db, Number(c.req.param('id')), ctx.householdId);
+	if (!home) return c.json({ error: 'Home not found' }, 404);
+	const body = c.req.valid('json');
+	const conditions = body.conditions as ScheduleCondition[];
+	const error = validateScheduleConditions(conditions, await meterIdsForOwner(ctx.db, { assetId: null, homeId: Number(home.id) }));
+	if (error) return c.json({ error }, 400);
+	const inserted = await ctx.db.execute({
+		sql: `INSERT INTO asset_schedules (household_id, home_id, task, conditions, match_mode, lead_days, created_by)
+		      VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		args: [ctx.householdId, Number(home.id), body.task, JSON.stringify(conditions), body.match ?? 'any', body.leadDays ?? 14, c.get('userId')],
+	});
+	const schedule = await loadSchedule(ctx.db, Number((inserted as any).lastInsertRowid), ctx.householdId);
+	return c.json({ schedule }, 201);
+});
+
+homeLifeRoutes.get('/:id{[0-9]+}/maintenance', async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const home = await homeRow(ctx.db, Number(c.req.param('id')), ctx.householdId);
+	if (!home) return c.json({ error: 'Home not found' }, 404);
+	let entries = await loadHomeEntries(ctx.db, Number(home.id));
+	const q = (c.req.query('q') ?? '').trim();
+	if (q) entries = filterEntriesByQuery(entries, q);
+	return c.json({ entries, rollup: costRollup(entries) });
+});
+
+homeLifeRoutes.post('/:id{[0-9]+}/maintenance', zValidator('json', createEntrySchema), async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const home = await homeRow(ctx.db, Number(c.req.param('id')), ctx.householdId);
+	if (!home) return c.json({ error: 'Home not found' }, 404);
+	const body = c.req.valid('json');
+	const result = await createMaintenanceEntry(ctx, { assetId: null, homeId: Number(home.id) }, body, c.get('userId'));
+	if (result.error) return c.json({ error: result.error }, result.code ?? 400);
+	return c.json({ entry: result.entry }, 201);
+});
+
+/** Preview a receipt set's hints against a home's own schedules, without writing. */
+homeLifeRoutes.post('/:id{[0-9]+}/maintenance/ocr-preview', async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const home = await homeRow(ctx.db, Number(c.req.param('id')), ctx.householdId);
+	if (!home) return c.json({ error: 'Home not found' }, 404);
+	const owner = { assetId: null, homeId: Number(home.id) };
+
+	const form = await c.req.formData();
+	const files = collectFormFiles(form);
+	if (files.length === 0) return c.json({ error: 'Attach at least one receipt file' }, 400);
+	if (files.length > MAX_RECEIPT_FILES) return c.json({ error: 'Too many files (max 20)' }, 400);
+	const languageResult = receiptOcrLanguage(form, await familyOcrLanguage(ctx.db));
+	if ('error' in languageResult) return c.json({ error: languageResult.error }, 400);
+	const language = languageResult.language;
+
+	const pages: Array<{ filename: string | null; contentType: string; size: number; ocrStatus: OcrResult['status']; ocrText: string | null; ocrLanguage: string }> = [];
+	for (const file of files) {
+		if (file.size > MAX_RECEIPT_BYTES) return c.json({ error: `File exceeds the ${MAX_RECEIPT_BYTES} byte limit` }, 413);
+		const bytes = Buffer.from(await file.arrayBuffer());
+		const contentType = sniffContentType(bytes, file.type, file.name);
+		const ocr = await extractAttachmentText({ buffer: bytes, contentType, filename: file.name || null, language });
+		pages.push({ filename: file.name || null, contentType, size: file.size, ocrStatus: ocr.status, ocrText: ocr.text, ocrLanguage: language });
+	}
+	const [schedules, today] = await Promise.all([activeOwnerSchedules(ctx.db, owner), todayForOwner(ctx.db, owner.assetId, owner.homeId)]);
+	const hints = parseReceiptHints({ texts: pages.map((p) => p.ocrText), filenames: pages.map((p) => p.filename), schedules, today });
+	return c.json({ hints, pages });
+});
+
+/** Log home maintenance from a receipt set, attaching every page. */
+homeLifeRoutes.post('/:id{[0-9]+}/maintenance/from-receipt', async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const home = await homeRow(ctx.db, Number(c.req.param('id')), ctx.householdId);
+	if (!home) return c.json({ error: 'Home not found' }, 404);
+	const owner = { assetId: null, homeId: Number(home.id) };
+
+	const form = await c.req.formData();
+	const files = collectFormFiles(form);
+	if (files.length === 0) return c.json({ error: 'Attach at least one receipt file' }, 400);
+	if (files.length > MAX_RECEIPT_FILES) return c.json({ error: 'Too many files (max 20)' }, 400);
+	const languageResult = receiptOcrLanguage(form, await familyOcrLanguage(ctx.db));
+	if ('error' in languageResult) return c.json({ error: languageResult.error }, 400);
+	const language = languageResult.language;
+
+	const buffers: Buffer[] = [];
+	const contentTypes: string[] = [];
+	const ocrResults: OcrResult[] = [];
+	for (const file of files) {
+		if (file.size > MAX_RECEIPT_BYTES) return c.json({ error: `File exceeds the ${MAX_RECEIPT_BYTES} byte limit` }, 413);
+		const bytes = Buffer.from(await file.arrayBuffer());
+		const contentType = sniffContentType(bytes, file.type, file.name);
+		buffers.push(bytes);
+		contentTypes.push(contentType);
+		ocrResults.push(await extractAttachmentText({ buffer: bytes, contentType, filename: file.name || null, language }));
+	}
+	const [schedules, today] = await Promise.all([activeOwnerSchedules(ctx.db, owner), todayForOwner(ctx.db, owner.assetId, owner.homeId)]);
+	const hints = parseReceiptHints({ texts: ocrResults.map((r) => r.text), filenames: files.map((f) => f.name || null), schedules, today });
+
+	const textField = (name: string): string | null => {
+		const value = form.get(name);
+		return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+	};
+	const task = textField('task') ?? hints.task;
+	const performedAtRaw = textField('performedAt');
+	const performedAt = performedAtRaw && DATE_ONLY.test(performedAtRaw) ? performedAtRaw : hints.performedAt;
+	let cost = hints.cost;
+	const costRaw = textField('cost');
+	if (costRaw !== null) {
+		const parsed = Math.round(Number(costRaw));
+		if (Number.isFinite(parsed) && parsed >= 0) cost = parsed;
+	}
+	const notesField = form.get('notes');
+	const notes = typeof notesField === 'string' ? notesField : hints.notes;
+	let scheduleId = hints.scheduleId;
+	const scheduleRaw = textField('scheduleId');
+	if (scheduleRaw !== null) {
+		const parsed = Number(scheduleRaw);
+		scheduleId = Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+	}
+	if (scheduleId != null) {
+		if (!(await scheduleBelongsToOwner(ctx.db, scheduleId, owner, ctx.householdId))) {
+			return c.json({ error: 'Schedule not found on this home' }, 404);
+		}
+	}
+
+	const inserted = await ctx.db.execute({
+		sql: `INSERT INTO maintenance_entries (household_id, home_id, schedule_id, task, performed_at, cost, notes, created_by)
+		      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		args: [ctx.householdId, owner.homeId, scheduleId, task, performedAt, cost, notes, c.get('userId')],
+	});
+	const entryId = Number((inserted as any).lastInsertRowid);
+
+	for (let i = 0; i < files.length; i += 1) {
+		const file = files[i];
+		const bytes = buffers[i];
+		const ocr = ocrResults[i];
+		if (!file || !bytes || !ocr) continue;
+		try {
+			const put = await blobStore().put(c.get('familyId'), Readable.from(bytes), { maxBytes: MAX_RECEIPT_BYTES });
+			await ctx.db.execute({
+				sql: `INSERT INTO attachments (subject_id, ref_type, ref_id, blob_id, storage_key, filename, content_type, size, ocr_text, ocr_status, ocr_language, created_at, created_by)
+				      VALUES (NULL, 'maintenance', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				args: [
+					entryId, put.blobId, put.storageKey, file.name || null, contentTypes[i] || 'application/octet-stream', put.size,
+					ocr.text, ocr.status, language, new Date().toISOString(), c.get('userId'),
+				],
+			});
+		} catch (err) {
+			c.get('log').error('home receipt attachment store failed', { err });
+		}
+	}
+	return c.json({ entry: await entryFor(ctx.db, entryId, ctx.householdId), hints }, 201);
+});
+
+homeLifeRoutes.get('/:id{[0-9]+}/notes', async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const home = await homeRow(ctx.db, Number(c.req.param('id')), ctx.householdId);
+	if (!home) return c.json({ error: 'Home not found' }, 404);
+	return c.json({ notes: await loadHomeNotes(ctx.db, Number(home.id)) });
+});
+
+homeLifeRoutes.post('/:id{[0-9]+}/notes', zValidator('json', createNoteSchema), async (c) => {
+	const ctx = await familyContext(c);
+	if (!ctx) return c.json({ error: 'Not a member of any family' }, 403);
+	const home = await homeRow(ctx.db, Number(c.req.param('id')), ctx.householdId);
+	if (!home) return c.json({ error: 'Home not found' }, 404);
+	const body = c.req.valid('json');
+	const today = await todayForOwner(ctx.db, null, Number(home.id));
+	const note = await addNote(ctx.db, ctx.householdId, { assetId: null, homeId: Number(home.id) }, body.body, body.notedAt ?? today, c.get('userId'));
+	return c.json({ note }, 201);
+});
+
 export default careRoutes;
+export { homeLifeRoutes };

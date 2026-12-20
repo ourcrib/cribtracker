@@ -248,28 +248,40 @@ export function runMigrations(raw: RawDatabase, migrations: readonly Migration[]
   const from = row?.user_version ?? 0;
   let current = from;
   let applied = 0;
-  for (const m of migrations) {
-    if (m.version <= current) continue;
-    raw.exec('BEGIN');
-    try {
-      if (m.run) m.run(raw);
-      else if (m.sql) raw.exec(m.sql);
-      else throw new Error(`migration ${m.version} (${m.name}) has neither sql nor run`);
-      raw.pragma(`user_version = ${m.version}`);
-      raw.exec('COMMIT');
-    } catch (error) {
-      raw.exec('ROLLBACK');
-      log.error('migration failed and was rolled back', {
-        event: 'db_migration_failed',
-        version: m.version,
-        name: m.name,
-        from,
-        err: error,
-      });
-      throw error;
+  // Schema migrations rebuild tables (DROP + CREATE + RENAME). With foreign
+  // key enforcement on, SQLite turns a DROP TABLE into an implicit DELETE that
+  // fires the child rows' ON DELETE CASCADE / SET NULL actions, which would
+  // silently erase the exact rows a rebuild exists to preserve. Enforcement is
+  // disabled for the migration run and restored before returning, so a rebuild
+  // copies ids and child rows verbatim. `PRAGMA foreign_keys` is a no-op inside
+  // a transaction, so this must sit outside the per-migration BEGIN/COMMIT.
+  raw.pragma('foreign_keys = OFF');
+  try {
+    for (const m of migrations) {
+      if (m.version <= current) continue;
+      raw.exec('BEGIN');
+      try {
+        if (m.run) m.run(raw);
+        else if (m.sql) raw.exec(m.sql);
+        else throw new Error(`migration ${m.version} (${m.name}) has neither sql nor run`);
+        raw.pragma(`user_version = ${m.version}`);
+        raw.exec('COMMIT');
+      } catch (error) {
+        raw.exec('ROLLBACK');
+        log.error('migration failed and was rolled back', {
+          event: 'db_migration_failed',
+          version: m.version,
+          name: m.name,
+          from,
+          err: error,
+        });
+        throw error;
+      }
+      current = m.version;
+      applied += 1;
     }
-    current = m.version;
-    applied += 1;
+  } finally {
+    raw.pragma('foreign_keys = ON');
   }
   if (applied > 0) {
     log.info('schema migrations applied', {

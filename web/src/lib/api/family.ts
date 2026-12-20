@@ -45,6 +45,7 @@ export interface Home {
   timezone: string | null;
   isPrimary: boolean;
   picture: number | null;
+  notes: string | null;
 }
 
 export const familiesAPI = {

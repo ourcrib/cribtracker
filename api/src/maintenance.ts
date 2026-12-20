@@ -21,7 +21,8 @@ import { datePart } from './dates';
 export interface MaintenanceEntryRow {
 	id: number;
 	household_id: number;
-	asset_id: number;
+	asset_id: number | null;
+	home_id: number | null;
 	schedule_id: number | null;
 	task: string;
 	performed_at: string;
@@ -49,7 +50,8 @@ export interface ConsumedItem {
 
 export interface MaintenanceEntry {
 	id: number;
-	assetId: number;
+	assetId: number | null;
+	homeId: number | null;
 	scheduleId: number | null;
 	task: string;
 	performedAt: string;
@@ -67,7 +69,8 @@ export interface MaintenanceEntry {
 export function shapeEntry(row: MaintenanceEntryRow, consumed: ConsumedItem[] = [], attachments: any[] = []): MaintenanceEntry {
 	return {
 		id: Number(row.id),
-		assetId: Number(row.asset_id),
+		assetId: row.asset_id === null || row.asset_id === undefined ? null : Number(row.asset_id),
+		homeId: row.home_id === null || row.home_id === undefined ? null : Number(row.home_id),
 		scheduleId: row.schedule_id === null || row.schedule_id === undefined ? null : Number(row.schedule_id),
 		task: String(row.task),
 		performedAt: datePart(String(row.performed_at)),

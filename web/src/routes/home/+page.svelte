@@ -14,6 +14,7 @@
 	import { notify, fail } from '$lib/stores/feedback';
 	import { familyStore, familyActions } from '$lib/stores/family';
 	import { loadFamilySettings } from '$lib/stores/familySettings';
+	import { summarizeDueByHome } from '$lib/assets/view';
 	import FeedbackToasts from '$lib/components/FeedbackToasts.svelte';
 	import { Home } from 'lucide-svelte';
 
@@ -45,6 +46,20 @@
 	// overdue first. It is the same evaluation the asset page shows — one API,
 	// so the dashboard and the detail page cannot disagree.
 	let dueItems: DueItem[] = [];
+
+	$: dueByHome = summarizeDueByHome(dueItems);
+	$: householdQuery = '';
+
+	/** Where a due item links: to the home when it is home-anchored. */
+	function dueHref(item: DueItem): string {
+		return item.assetId === null && item.homeId !== null ? `/home/${item.homeId}` : `/assets/${item.assetId}`;
+	}
+
+	function submitSearch() {
+		const q = householdQuery.trim();
+		if (!q) return;
+		window.location.href = `/assets?q=${encodeURIComponent(q)}`;
+	}
 
 	async function loadHomesAndAssets() {
 		const familyId = currentFamilyId();
@@ -169,6 +184,16 @@
 	{#if profiles.length > 0}
 		{@const fid = currentFamilyId()}
 
+		<form on:submit|preventDefault={submitSearch} class="mb-4">
+			<input
+				type="search"
+				class="w-full h-11 px-3 border border-line rounded-md bg-surface text-ink text-sm"
+				placeholder="Search homes, assets, maintenance, notes & receipts…"
+				bind:value={householdQuery}
+				data-testid="household-search-input"
+			/>
+		</form>
+
 		<!-- What's due card: elevated above residences when items are overdue/due -->
 		{#if dueItems.length > 0}
 			<div class="bg-surface rounded-lg shadow-card p-4 md:p-6 mb-6" data-testid="due-card">
@@ -183,7 +208,7 @@
 								<p class="text-sm font-semibold text-ink">{item.task}</p>
 								<p class="text-xs text-ink-soft mt-0.5 tabular-nums">{item.assetName} · {item.detail}</p>
 							</div>
-							<a href={`/assets/${item.assetId}`} class="text-xs font-semibold shrink-0 px-2.5 py-1 rounded-full {item.state === 'overdue' ? 'bg-danger text-danger-text' : 'bg-accent-soft text-link'}">
+							<a href={dueHref(item)} class="text-xs font-semibold shrink-0 px-2.5 py-1 rounded-full {item.state === 'overdue' ? 'bg-danger text-danger-text' : 'bg-accent-soft text-link'}">
 								{item.state === 'overdue' ? 'Overdue' : 'Due'} &rarr;
 							</a>
 						</li>
@@ -222,17 +247,28 @@
 			{:else}
 				<ul class="grid gap-3">
 					{#each residences as home (home.id)}
+						{@const due = dueByHome.get(home.id)}
 						<li class="bg-surface2/50 border border-line-soft/80 rounded-xl p-3.5 flex gap-3" data-testid={`home-card-${home.id}`}>
 							<HomePicture familyId={fid} homeId={home.id} picture={home.picture} alt={home.name} />
 							<div class="min-w-0 flex-1">
 								<div class="flex items-baseline justify-between gap-2">
 									<p class="font-semibold text-ink">
-										{home.name}{#if home.isPrimary}<span class="ml-2 px-2 py-0.5 rounded-full bg-accent-soft text-link text-[11px] font-semibold">primary</span>{/if}
+										<a href={`/home/${home.id}`} class="hover:underline">{home.name}</a>{#if home.isPrimary}<span class="ml-2 px-2 py-0.5 rounded-full bg-accent-soft text-link text-[11px] font-semibold">primary</span>{/if}
+										{#if due && due.overdueCount > 0}
+											<span class="ml-2 text-xs font-semibold border border-danger-line bg-danger text-danger-text rounded-full px-2 py-0.5">Overdue</span>
+										{:else if due && due.dueCount > 0}
+											<span class="ml-2 text-xs font-semibold border border-accent bg-accent-soft text-ink rounded-full px-2 py-0.5">Due</span>
+										{/if}
 									</p>
 									<a href="/assets?homeId={home.id}" class="text-xs font-semibold text-link hover:underline shrink-0 whitespace-nowrap">
 										{assetsAt(home.id).length} asset{assetsAt(home.id).length === 1 ? '' : 's'} &rarr;
 									</a>
 								</div>
+								{#if due?.topItem}
+									<p class="text-xs font-semibold {due.topItem.state === 'overdue' ? 'text-danger-text' : 'text-ink'} mt-0.5">
+										{due.topItem.state === 'overdue' ? 'Overdue' : 'Due'}: {due.topItem.task}
+									</p>
+								{/if}
 								{#if home.address}<p class="text-sm text-ink-soft mt-0.5">{home.address}</p>{/if}
 								{#if assetsAt(home.id).length > 0}
 									<p class="text-xs text-ink-soft mt-1">
@@ -240,6 +276,7 @@
 									</p>
 								{/if}
 								<div class="flex items-center gap-3 mt-1.5 text-xs">
+									<a href={`/home/${home.id}`} class="underline text-accent hover:text-ink">Care &amp; history</a>
 									<button type="button" class="underline text-ink-soft hover:text-ink" on:click={() => { showHomeForm = true; editingHome = home; }}>Edit</button>
 									<label class="underline text-ink-soft hover:text-ink cursor-pointer">
 										Picture
