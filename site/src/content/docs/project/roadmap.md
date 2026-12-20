@@ -51,9 +51,9 @@ down.
 
 ## Shipped
 
-The current feature set is listed in the
-[documentation index](../index/), and the release history is on the
-[releases page](https://github.com/ourcrib/cribtracker/releases).
+The current feature set is listed in [Features →](../features/), and recent
+releases are in [What's new →](../whats-new/), assembled from the project's
+[GitHub releases](https://github.com/ourcrib/cribtracker/releases) at build time.
 
 ## Have a say
 

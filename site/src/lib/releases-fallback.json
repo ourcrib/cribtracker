@@ -1,0 +1,46 @@
+{
+  "generatedAt": "2026-12-20T21:04:56.379Z",
+  "repo": "ourcrib/cribtracker",
+  "releases": [
+    {
+      "tag": "v2026.12.20.2",
+      "name": "v2026.12.20.2",
+      "publishedAt": "2026-12-20T19:24:29Z",
+      "url": "https://github.com/ourcrib/cribtracker/releases/tag/v2026.12.20.2",
+      "body": "## What's Changed\n* feat(ci): add docs site previews by @backforest-agents[bot] in https://github.com/ourcrib/cribtracker/pull/131\n* docs: sync docs, env examples and compose with the rebranded code by @backforest-agents[bot] in https://github.com/ourcrib/cribtracker/pull/132\n* Preview uploaded files & attachments in-app before downloading by @backforest-agents[bot] in https://github.com/ourcrib/cribtracker/pull/134\n\n\n**Full Changelog**: https://github.com/ourcrib/cribtracker/compare/v2026.12.20...v2026.12.20.2",
+      "prerelease": false
+    },
+    {
+      "tag": "v2026.12.20",
+      "name": "v2026.12.20",
+      "publishedAt": "2026-12-20T05:06:55Z",
+      "url": "https://github.com/ourcrib/cribtracker/releases/tag/v2026.12.20",
+      "body": "## What's Changed\n* chore: add Renovate configuration (shared ourcrib/.github preset) by @stewartshea in https://github.com/ourcrib/cribtracker/pull/124\n* HOME care loop, quick notes & instant inventory/household search by @backforest-agents[bot] in https://github.com/ourcrib/cribtracker/pull/130\n* chore: add deterministic security & docs audit CI workflow ($0) by @stewartshea in https://github.com/ourcrib/cribtracker/pull/129\n\n## New Contributors\n* @backforest-agents[bot] made their first contribution in https://github.com/ourcrib/cribtracker/pull/130\n\n**Full Changelog**: https://github.com/ourcrib/cribtracker/compare/v2026.12.14...v2026.12.20",
+      "prerelease": false
+    },
+    {
+      "tag": "v2026.12.14",
+      "name": "v2026.12.14",
+      "publishedAt": "2026-12-14T04:04:35Z",
+      "url": "https://github.com/ourcrib/cribtracker/releases/tag/v2026.12.14",
+      "body": "## What's Changed\n* docs(site): add Apps switcher, fix light-mode highlights, clarify self-host copy by @stewartshea in https://github.com/ourcrib/cribtracker/pull/122\n* chore: migrate repository references to ourcrib organization by @stewartshea in https://github.com/ourcrib/cribtracker/pull/123\n\n\n**Full Changelog**: https://github.com/ourcrib/cribtracker/compare/v2026.12.03.4...v2026.12.14",
+      "prerelease": false
+    },
+    {
+      "tag": "v2026.12.03.4",
+      "name": "v2026.12.03.4",
+      "publishedAt": "2026-12-03T05:56:02Z",
+      "url": "https://github.com/ourcrib/cribtracker/releases/tag/v2026.12.03.4",
+      "body": "## What's Changed\n* Admin: show Last Login & Last Record and add configurable inactive account retirement by @stewartshea in https://github.com/stewartshea/cribtracker/pull/121\n\n\n**Full Changelog**: https://github.com/stewartshea/cribtracker/compare/v2026.12.03.3...v2026.12.03.4",
+      "prerelease": false
+    },
+    {
+      "tag": "v2026.12.03.3",
+      "name": "v2026.12.03.3",
+      "publishedAt": "2026-12-03T04:40:56Z",
+      "url": "https://github.com/ourcrib/cribtracker/releases/tag/v2026.12.03.3",
+      "body": "## What's Changed\n* Design pass: align app, docs site, and emails with the CribTracker logo by @stewartshea in https://github.com/stewartshea/cribtracker/pull/120\n\n\n**Full Changelog**: https://github.com/stewartshea/cribtracker/compare/v2026.12.03.2...v2026.12.03.3",
+      "prerelease": false
+    }
+  ]
+}

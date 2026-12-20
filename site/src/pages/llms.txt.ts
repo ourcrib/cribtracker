@@ -32,6 +32,7 @@ const BODY = `# CribTracker
 - [Configuration](${url('reference/configuration/')}): environment variables.
 - [Backup & restore](${url('guides/backup-and-restore/')}).
 - [Roadmap](${url('project/roadmap/')}).
+- [What's new](${url('whats-new/')}): recent releases, newest first.
 
 ## Optional
 
