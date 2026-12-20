@@ -6,14 +6,15 @@
 //   node scripts/preview.mjs teardown --pr 42
 //
 // A preview is a namespace named nido-pr-<number> holding one API Deployment,
-// one web Deployment, their Services and an HTTPRoute. It is reached at
-// https://pr-<number>.previews.dev.cribtracker.ca.
+// one web Deployment, one docs-site Deployment, their Services and two
+// HTTPRoutes. The app is at https://pr-<number>.previews.dev.cribtracker.ca
+// and the docs at https://site-pr-<number>.previews.dev.cribtracker.ca.
 //
 // Everything that varies per PR — the namespace, the image tags, the
-// hostname — is rendered into deploy/kubernetes/preview/.render/nido-pr-<number>/
+// hostnames — is rendered into deploy/kubernetes/preview/.render/nido-pr-<number>/
 // as a kustomize overlay on top of base/. The base itself never changes
-// shape, so a preview is always the same two Deployments and the same
-// two Services.
+// shape, so a preview is always the same three Deployments, the same
+// three Services and the same two HTTPRoutes.
 //
 // The cluster side of this (the wildcard certificate, the ServiceAccount CI
 // deploys as, the admission policy that limits that ServiceAccount to
@@ -32,9 +33,9 @@ const RENDER_DIR = join(PREVIEW_DIR, '.render');
 // The preview zone. One wildcard A record, *.previews.dev.cribtracker.ca,
 // resolves every preview hostname to the Traefik LoadBalancer, and one
 // wildcard certificate covers every one of them. A wildcard matches exactly
-// one label, so pr-42.previews.dev.cribtracker.ca works and
-// a.b.previews.dev.cribtracker.ca does not — a PR number is the only thing
-// that ever goes in a preview hostname.
+// one label, so pr-42.previews.dev.cribtracker.ca and
+// site-pr-42.previews.dev.cribtracker.ca work, while
+// a.b.previews.dev.cribtracker.ca does not.
 const HOST_SUFFIX = 'previews.dev.cribtracker.ca';
 
 const IMAGE_REPO = `ghcr.io/${(process.env.GITHUB_REPOSITORY || 'ourcrib/cribtracker').toLowerCase()}`;
@@ -106,6 +107,13 @@ function previewHostname(pr) {
   return `pr-${pr}.${HOST_SUFFIX}`;
 }
 
+// The documentation site is served from its own single-label hostname so it
+// never shadows the web app's `/` route on the app hostname. Both are covered
+// by the same *.previews.dev.cribtracker.ca wildcard certificate and DNS record.
+function previewSiteHostname(pr) {
+  return `site-pr-${pr}.${HOST_SUFFIX}`;
+}
+
 // The master key and the JWT secret are derived, not random.
 //
 // A preview's data lives on an emptyDir, so it is destroyed whenever the
@@ -155,6 +163,7 @@ function secretManifest(pr, masterKey, jwtSecret) {
 
 function kustomization(pr, sha) {
   const host = previewHostname(pr);
+  const siteHost = previewSiteHostname(pr);
   const tag = `sha-${sha.slice(0, 12)}`;
   return [
     'apiVersion: kustomize.config.k8s.io/v1beta1',
@@ -172,6 +181,8 @@ function kustomization(pr, sha) {
     `  - name: ${IMAGE_REPO}/api`,
     `    newTag: ${tag}`,
     `  - name: ${IMAGE_REPO}/web`,
+    `    newTag: ${tag}`,
+    `  - name: ${IMAGE_REPO}/site`,
     `    newTag: ${tag}`,
     '',
     'patches:',
@@ -192,6 +203,13 @@ function kustomization(pr, sha) {
     '      - op: replace',
     '        path: /spec/hostnames/0',
     `        value: ${host}`,
+    '  - target:',
+    '      kind: HTTPRoute',
+    '      name: nido-preview-site',
+    '    patch: |-',
+    '      - op: replace',
+    '        path: /spec/hostnames/0',
+    `        value: ${siteHost}`,
     '',
   ].join('\n');
 }
@@ -302,12 +320,17 @@ async function deploy(args) {
 
   await waitForRollout(pr, 'nido-preview-api');
   await waitForRollout(pr, 'nido-preview-web');
+  await waitForRollout(pr, 'nido-preview-site');
   await seed(pr);
 
   const url = `https://${previewHostname(pr)}`;
   console.log(`\npreview: ${url}`);
-  // The workflow reads this to put the URL in the PR comment.
+  // The workflow reads these to put the URLs in the PR comment.
   console.log(`PREVIEW_URL=${url}`);
+
+  const siteUrl = `https://${previewSiteHostname(pr)}`;
+  console.log(`\npreview docs: ${siteUrl}`);
+  console.log(`PREVIEW_SITE_URL=${siteUrl}`);
 }
 
 async function teardown(args) {
@@ -347,7 +370,7 @@ async function pullRequestState(pr, { token, repository }) {
 // backstop for the times it does not run: a workflow disabled partway
 // through a release, a failed run, a renamed repository, a pull request
 // closed while the runner was down. A preview left behind holds roughly
-// 130Mi of the node's memory requests on a single node that is already at
+// 144Mi of the node's memory requests on a single node that is already at
 // 98% of capacity, and it would degrade the live instances to pay for it.
 async function sweep() {
   const token = process.env.GITHUB_TOKEN;

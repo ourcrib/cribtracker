@@ -1,8 +1,8 @@
 name: Preview environment
 
 # A preview is a real deployment of a pull request, in the cluster, with its
-# own database. It exists so a change can be exercised end to end — API and
-# web, against real storage — before it merges.
+# own database. It exists so a change can be exercised end to end — API, web
+# and docs, against real storage for the app — before it merges.
 #
 # It is deployed on every push to the branch, and destroyed when the pull
 # request is closed or merged. `pull_request: closed` covers both, because a
@@ -37,8 +37,9 @@ jobs:
       pull-requests: write
     outputs:
       # The e2e job tests the deployment this job just made, so its URL has
-      # to cross the job boundary.
+      # to cross the job boundary. The docs URL also feeds the PR report.
       preview_url: ${{ steps.deploy.outputs.preview_url }}
+      site_preview_url: ${{ steps.deploy.outputs.preview_site_url }}
     concurrency:
       # One deployment per pull request, and a new push supersedes the
       # deployment in flight rather than queueing behind it.
@@ -67,7 +68,7 @@ jobs:
           set -euo pipefail
           IMAGE_TAG="sha-${HEAD_SHA:0:12}"
           REPO_LOWER="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
-          for image in "ghcr.io/${REPO_LOWER}/api" "ghcr.io/${REPO_LOWER}/web"; do
+          for image in "ghcr.io/${REPO_LOWER}/api" "ghcr.io/${REPO_LOWER}/web" "ghcr.io/${REPO_LOWER}/site"; do
             for attempt in $(seq 1 60); do
               if docker manifest inspect "$image:$IMAGE_TAG" >/dev/null 2>&1; then
                 echo "$image:$IMAGE_TAG is in the registry"
@@ -98,24 +99,49 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/preview.mjs deploy --pr "$PR_NUMBER" --sha "$HEAD_SHA" | tee /tmp/preview-deploy.log
-          # The line is already in the `name=value` form the runner wants.
+          # The lines are already in the `name=value` form the runner wants.
           grep '^PREVIEW_URL=' /tmp/preview-deploy.log >> "$GITHUB_OUTPUT"
+          grep '^PREVIEW_SITE_URL=' /tmp/preview-deploy.log >> "$GITHUB_OUTPUT"
+
+      # The docs site is static, so once its pod is ready it answers
+      # immediately. Smoke-test it over the wildcard hostname before posting
+      # the URL, so a TLS or route regression fails the run rather than
+      # publishing a broken docs link.
+      - name: Wait for the docs site to answer
+        env:
+          PREVIEW_SITE_URL: ${{ steps.deploy.outputs.preview_site_url }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$PREVIEW_SITE_URL" || true)
+            if [ "$code" = 200 ]; then
+              echo "docs site answered with $code after $attempt attempt(s)"
+              exit 0
+            fi
+            echo "waiting for $PREVIEW_SITE_URL ($attempt/60, last code $code)"
+            sleep 10
+          done
+          echo "::error::$PREVIEW_SITE_URL never returned HTTP 200."
+          exit 1
 
       - name: Report the URL on the pull request
         uses: actions/github-script@v7
         env:
           PREVIEW_URL: ${{ steps.deploy.outputs.preview_url }}
+          PREVIEW_SITE_URL: ${{ steps.deploy.outputs.preview_site_url }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         with:
           script: |
             const marker = '<!-- nido-preview -->';
             const url = process.env.PREVIEW_URL;
+            const siteUrl = process.env.PREVIEW_SITE_URL;
             const sha = process.env.HEAD_SHA.slice(0, 7);
             const body = [
               marker,
               '### Preview environment',
               '',
-              `- **URL:** ${url}`,
+              `- **App:** ${url}`,
+              `- **Docs site:** ${siteUrl}`,
               `- **Commit:** \`${sha}\``,
               '',
               'A real deployment of this pull request, in the cluster, with a',
@@ -148,7 +174,7 @@ jobs:
                 await fetch(process.env.DISCORD_WEBHOOK, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ content: `**Preview Ready** - PR #${issue_number}\nURL: ${url}\nCommit: ${sha}\n[View PR](https://github.com/${owner}/${repo}/pull/${issue_number})` })
+                  body: JSON.stringify({ content: `**Preview Ready** - PR #${issue_number}\nApp: ${url}\nDocs site: ${siteUrl}\nCommit: ${sha}\n[View PR](https://github.com/${owner}/${repo}/pull/${issue_number})` })
                 });
               } catch (e) {
                 console.log('Discord notification failed:', e.message);
@@ -158,8 +184,13 @@ jobs:
       - name: Add to the run summary
         env:
           PREVIEW_URL: ${{ steps.deploy.outputs.preview_url }}
+          PREVIEW_SITE_URL: ${{ steps.deploy.outputs.preview_site_url }}
         run: |
-          printf '### Preview environment\n\n%s\n' "$PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
+          {
+            printf '### Preview environment\n\n'
+            printf -- '- **App:** %s\n' "$PREVIEW_URL"
+            printf -- '- **Docs site:** %s\n' "$PREVIEW_SITE_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   e2e:
     name: Test the preview

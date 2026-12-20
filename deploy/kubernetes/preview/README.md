@@ -4,26 +4,27 @@ A preview is a real deployment of a pull request, in the cluster, with a
 database of its own:
 
 ```
-https://pr-42.previews.dev.cribtracker.ca
+https://pr-42.previews.dev.cribtracker.ca        # the app (API + web)
+https://site-pr-42.previews.dev.cribtracker.ca   # the documentation site
 ```
 
-Both tiers are deployed — the API and the web tier — so a change can be
-exercised end to end, against real storage, before it merges. A preview is
-not a mock: registering an account on it creates a real family, with a real
-encrypted database.
+Both app tiers are deployed — the API and the web tier — plus the documentation
+site, so a change can be exercised end to end, against real storage, before it
+merges. A preview is not a mock: registering an account on it creates a real
+family, with a real encrypted database.
 
 ## How one is put together
 
 Everything that varies per pull request — the namespace, the image tags, the
-hostname — is rendered by [`scripts/preview.mjs`](../../../scripts/preview.mjs)
+hostnames — is rendered by [`scripts/preview.mjs`](../../../scripts/preview.mjs)
 into `.render/nido-pr-<number>/` as a kustomize overlay on top of `base/`. The
-base never changes shape, so a preview is always the same two Deployments,
-the same two Services and the same HTTPRoute.
+base never changes shape, so a preview is always the same three Deployments,
+the same three Services and the same two HTTPRoutes.
 
 ```
 base/                    the same for every preview
 .render/nido-pr-42/      generated, not committed
-  kustomization.yaml     namespace, image tags, hostname
+  kustomization.yaml     namespace, image tags, hostnames
   namespace.yaml         nido-pr-42, labelled nido-app.ca/preview=true
 ```
 
@@ -38,6 +39,7 @@ the kustomization.
 | Namespace | `nido-pr-<number>`, labelled `nido-app.ca/preview=true` |
 | API | one Deployment and one Service, `Recreate` strategy |
 | Web | one Deployment and one Service, `Recreate` strategy |
+| Docs site | one Deployment and one Service, `Recreate` strategy, port 80 — the built `site/`, served by nginx |
 | Data | an `emptyDir` on the API, so a preview starts empty and leaves nothing behind |
 | Secrets | `NIDO_MASTER_KEY` and `JWT_SECRET`, derived per pull request and commit |
 | Priority | `nido-preview`, so a preview is evicted before anything real and never preempts another pod |
@@ -76,8 +78,10 @@ mail server, and the namespace is deleted when the pull request closes.
 
 ## The hostname
 
-`nido-pr-<number>` namespaces are reached at `pr-<number>.previews.dev.cribtracker.ca`
-and are covered by two wildcards, both created once and not per pull request:
+`nido-pr-<number>` namespaces are reached at
+`pr-<number>.previews.dev.cribtracker.ca` (the app) and
+`site-pr-<number>.previews.dev.cribtracker.ca` (the docs). Both are single-label
+hostnames under one wildcard, created once and not per pull request:
 
 - `*.previews.dev.cribtracker.ca` — a DNS A record pointing at the Traefik
   LoadBalancer. The preview HTTPRoutes deliberately carry **no**
@@ -89,8 +93,9 @@ and are covered by two wildcards, both created once and not per pull request:
   preview costs no ACME issuance and cannot hit a rate limit.
 
 A wildcard matches exactly one label, so `pr-42.previews.dev.cribtracker.ca`
-works and `a.b.previews.dev.cribtracker.ca` does not. A pull request number is
-the only thing that goes in a preview hostname.
+and `site-pr-42.previews.dev.cribtracker.ca` work and
+`a.b.previews.dev.cribtracker.ca` does not. A pull request number is the only
+variable part of a preview hostname.
 
 The cluster side of this — the wildcard certificate, the ServiceAccount the
 deploy runs as, and the admission policy that limits that ServiceAccount to
@@ -110,7 +115,7 @@ adding a new one.
 A nightly sweep deletes any preview whose pull request is no longer open.
 The close handler is the normal path; the sweep is the backstop for the
 times it does not run — a failed run, a disabled workflow, a pull request
-closed while the runner was down. A preview left behind holds about 130 MiB
+closed while the runner was down. A preview left behind holds about 144 MiB
 of the node's memory requests on a node that is already at 98% of capacity,
 and it would degrade the live instances to pay for it.
 
