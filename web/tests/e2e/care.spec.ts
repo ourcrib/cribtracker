@@ -95,10 +95,11 @@ test('care: add a schedule, backdate the last oil change, and see it overdue', a
 
 	// Log the last oil change 400 days ago — the schedule is now overdue.
 	await schedule.getByRole('button', { name: 'Log it' }).click();
-	await expect(page.getByTestId('maintenance-form')).toBeVisible();
-	await page.getByLabel('Date').fill(isoDaysAgo(400));
-	await page.getByLabel('Cost ($, optional)').fill('89');
-	await page.getByRole('button', { name: 'Save entry' }).click();
+	const maintenanceForm = page.getByTestId('maintenance-form');
+	await expect(maintenanceForm).toBeVisible();
+	await maintenanceForm.getByLabel('Date').fill(isoDaysAgo(400));
+	await maintenanceForm.getByLabel('Cost ($, optional)').fill('89');
+	await maintenanceForm.getByRole('button', { name: 'Save entry' }).click();
 
 	await expect(page.getByTestId('asset-due')).toBeVisible();
 	await expect(page.getByTestId('asset-due')).toContainText('Oil change');
