@@ -14,7 +14,7 @@ without the other is not a backup.
 ## 1. Back up the master key
 
 ```bash
-grep CRIBTRACKER_MASTER_KEY /path/to/cribtracker/.env
+grep -E '(CRIBTRACKER|NIDO)_MASTER_KEY' /path/to/cribtracker/.env
 ```
 
 Copy that value into a password manager, or somewhere with its own backup. Get

@@ -11,7 +11,7 @@ derived from it, and there is no recovery path.
 
 ```bash
 # read it out of the .env you already have
-grep CRIBTRACKER_MASTER_KEY /path/to/cribtracker/.env
+grep -E '(CRIBTRACKER|NIDO)_MASTER_KEY' /path/to/cribtracker/.env
 ```
 
 Store it **somewhere other than the data volume** — a synced password manager
