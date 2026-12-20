@@ -456,12 +456,32 @@ inventoryRoutes.get('/activities', async (c) => {
 });
 
 // GET / — every active item, its cover forecast, and any rule currently firing.
+// Optionally narrowed by ?q= (multi-token, case-insensitive across name, variant,
+// category and notes) and ?category= (exact category id).
 inventoryRoutes.get('/', async (c) => {
 	const db = c.get('db');
 	const userId = c.get('userId');
 	const nowMs = Date.now();
+
+	const q = (c.req.query('q') ?? '').trim();
+	const category = (c.req.query('category') ?? '').trim();
+	const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
+	const clauses: string[] = ['active = 1'];
+	const params: unknown[] = [];
+	if (category) {
+		clauses.push('category = ?');
+		params.push(category);
+	}
+	for (const token of tokens) {
+		clauses.push(
+			`(lower(COALESCE(name, '') || ' ' || COALESCE(variant, '') || ' ' || COALESCE(category, '') || ' ' || COALESCE(notes, '')) LIKE '%' || ? || '%')`,
+		);
+		params.push(token);
+	}
+
 	const res = await db.execute({
-		sql: `SELECT * FROM inventory_items WHERE active = 1 ORDER BY category, name`,
+		sql: `SELECT * FROM inventory_items WHERE ${clauses.join(' AND ')} ORDER BY category, name`,
+		args: params,
 	});
 	const items = [];
 	const valuesByItem = new Map<number, Map<string, number | null>>();

@@ -1665,6 +1665,54 @@ ALTER TABLE inventory_adjustments ADD COLUMN source TEXT DEFAULT 'manual';
       }
     },
   },
+  {
+    version: 54,
+    name: 'home-care-home-scoping',
+    // HOME residence care loop (issue #126): the care tables learn to anchor to
+    // either one home_assets row or one homes row, because the residence itself
+    // is a homes row, never a home_assets row. `homes.notes` is the timeless
+    // residence facts block (well tag #, shutoff location), distinct from the
+    // timestamped quick-notes log (issue #127).
+    //
+    // The guards inside the helper keep it idempotent (gated on `home_id`), and
+    // the rebuilds copy every id and child row verbatim.
+    run: (raw) => {
+      const homeCols = raw.pragma('table_info(homes)') as Array<{ name: string }>;
+      if (!homeCols.some((c) => c.name === 'notes')) {
+        raw.exec('ALTER TABLE homes ADD COLUMN notes TEXT');
+      }
+      migrateHomeCareOwners(raw);
+    },
+  },
+  {
+    version: 55,
+    name: 'home-care-notes',
+    // HOME quick notes (issue #127): a timestamped, reverse-chronological notes
+    // stream on an asset or a home. Deliberately separate from maintenance
+    // entries — a note must never move `lastServiced` or the cost rollup — and
+    // from the static `notes` column each anchor keeps as its summary.
+    sql: `
+      CREATE TABLE IF NOT EXISTS home_care_notes (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        household_id INTEGER NOT NULL,
+        asset_id     INTEGER,
+        home_id      INTEGER,
+        body         TEXT NOT NULL,
+        noted_at     TEXT NOT NULL,
+        created_by   TEXT,
+        created_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+        updated_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+        CHECK ((asset_id IS NOT NULL AND home_id IS NULL) OR (asset_id IS NULL AND home_id IS NOT NULL)),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+        FOREIGN KEY (asset_id) REFERENCES home_assets(id) ON DELETE CASCADE,
+        FOREIGN KEY (home_id) REFERENCES homes(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_home_care_notes_asset
+        ON home_care_notes(household_id, asset_id, noted_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_home_care_notes_home
+        ON home_care_notes(household_id, home_id, noted_at DESC, id DESC);
+    `,
+  },
 ];
 
 /**
@@ -2060,5 +2108,133 @@ export function migrateToEventsAndPlans(raw: {
       category = tableCategory[rule.source_table] ?? rule.source_table;
     }
     update.run(category, conditions, rule.id);
+  }
+}
+
+/**
+ * Widen the care tables so a care record anchors to either one `home_assets`
+ * row or one `homes` row (issue #126). The residence itself is a `homes` row,
+ * never a `home_assets` row, so a Home's meters, schedules and maintenance
+ * entries must point at `homes(id)` directly — and `asset_id` must become
+ * nullable for the same reason.
+ *
+ * SQLite cannot drop a NOT NULL via `ALTER COLUMN`, so each table is rebuilt:
+ * create the new shape, copy every row and every id, then drop the old table.
+ * Two details make the rebuild safe:
+ *
+ *   - `legacy_alter_table = ON` keeps the *children* (`asset_meter_readings`,
+ *     `asset_schedule_skips`, `maintenance_consumed_items`) pointing at the
+ *     parent's final name across the `RENAME`, so the fresh `CREATE` puts the
+ *     relationship back exactly where it was.
+ *   - `runMigrations` runs with `foreign_keys = OFF`, so the drop of the old
+ *     table cannot fire the children's `ON DELETE CASCADE` and erase the rows
+ *     the rebuild just copied.
+ *
+ * Idempotent: each part is gated on the `home_id` column's absence, so a re-run
+ * (or a database already carrying the new shape) is a no-op. Exported for tests:
+ * a fresh database runs this with no care rows, so the copy path itself needs a
+ * seeded caller.
+ */
+export function migrateHomeCareOwners(raw: {
+  exec(sql: string): unknown;
+  pragma(sql: string): unknown;
+}): void {
+  const hasHomeId = (table: string) =>
+    (raw.pragma(`table_info(${table})`) as Array<{ name: string }>).some((c) => c.name === 'home_id');
+
+  raw.pragma('legacy_alter_table = ON');
+  try {
+    if (!hasHomeId('asset_meters')) {
+      raw.exec(`
+        ALTER TABLE asset_meters RENAME TO asset_meters_assets;
+        CREATE TABLE asset_meters (
+          id           INTEGER PRIMARY KEY AUTOINCREMENT,
+          household_id INTEGER NOT NULL,
+          asset_id     INTEGER,
+          home_id      INTEGER,
+          kind         TEXT NOT NULL,
+          unit         TEXT NOT NULL,
+          label        TEXT,
+          created_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+          updated_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+          CHECK ((asset_id IS NOT NULL AND home_id IS NULL) OR (asset_id IS NULL AND home_id IS NOT NULL)),
+          FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+          FOREIGN KEY (asset_id) REFERENCES home_assets(id) ON DELETE CASCADE,
+          FOREIGN KEY (home_id) REFERENCES homes(id) ON DELETE CASCADE
+        );
+        INSERT INTO asset_meters (id, household_id, asset_id, kind, unit, label, created_at, updated_at)
+          SELECT id, household_id, asset_id, kind, unit, label, created_at, updated_at FROM asset_meters_assets;
+        DROP TABLE asset_meters_assets;
+        CREATE INDEX IF NOT EXISTS idx_asset_meters_asset ON asset_meters(household_id, asset_id);
+        CREATE INDEX IF NOT EXISTS idx_asset_meters_home ON asset_meters(household_id, home_id);
+      `);
+    }
+
+    if (!hasHomeId('asset_schedules')) {
+      raw.exec(`
+        ALTER TABLE asset_schedules RENAME TO asset_schedules_assets;
+        CREATE TABLE asset_schedules (
+          id           INTEGER PRIMARY KEY AUTOINCREMENT,
+          household_id INTEGER NOT NULL,
+          asset_id     INTEGER,
+          home_id      INTEGER,
+          task         TEXT NOT NULL,
+          conditions   TEXT NOT NULL,
+          match_mode   TEXT NOT NULL DEFAULT 'any',
+          lead_days    INTEGER NOT NULL DEFAULT 14,
+          archived_at  TEXT,
+          created_by   TEXT,
+          created_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+          updated_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+          CHECK ((asset_id IS NOT NULL AND home_id IS NULL) OR (asset_id IS NULL AND home_id IS NOT NULL)),
+          FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+          FOREIGN KEY (asset_id) REFERENCES home_assets(id) ON DELETE CASCADE,
+          FOREIGN KEY (home_id) REFERENCES homes(id) ON DELETE CASCADE
+        );
+        INSERT INTO asset_schedules
+          (id, household_id, asset_id, task, conditions, match_mode, lead_days, archived_at, created_by, created_at, updated_at)
+          SELECT id, household_id, asset_id, task, conditions, match_mode, lead_days, archived_at, created_by, created_at, updated_at
+          FROM asset_schedules_assets;
+        DROP TABLE asset_schedules_assets;
+        CREATE INDEX IF NOT EXISTS idx_asset_schedules_asset ON asset_schedules(household_id, asset_id, archived_at);
+        CREATE INDEX IF NOT EXISTS idx_asset_schedules_home ON asset_schedules(household_id, home_id, archived_at);
+      `);
+    }
+
+    if (!hasHomeId('maintenance_entries')) {
+      raw.exec(`
+        ALTER TABLE maintenance_entries RENAME TO maintenance_entries_assets;
+        CREATE TABLE maintenance_entries (
+          id           INTEGER PRIMARY KEY AUTOINCREMENT,
+          household_id INTEGER NOT NULL,
+          asset_id     INTEGER,
+          home_id      INTEGER,
+          schedule_id  INTEGER,
+          task         TEXT NOT NULL,
+          performed_at TEXT NOT NULL,
+          cost         INTEGER,
+          provider_id  INTEGER,
+          notes        TEXT,
+          created_by   TEXT,
+          created_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+          updated_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+          CHECK ((asset_id IS NOT NULL AND home_id IS NULL) OR (asset_id IS NULL AND home_id IS NOT NULL)),
+          FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+          FOREIGN KEY (asset_id) REFERENCES home_assets(id) ON DELETE CASCADE,
+          FOREIGN KEY (home_id) REFERENCES homes(id) ON DELETE CASCADE,
+          FOREIGN KEY (schedule_id) REFERENCES asset_schedules(id) ON DELETE SET NULL
+        );
+        INSERT INTO maintenance_entries
+          (id, household_id, asset_id, schedule_id, task, performed_at, cost, provider_id, notes, created_by, created_at, updated_at)
+          SELECT id, household_id, asset_id, schedule_id, task, performed_at, cost, provider_id, notes, created_by, created_at, updated_at
+          FROM maintenance_entries_assets;
+        DROP TABLE maintenance_entries_assets;
+        CREATE INDEX IF NOT EXISTS idx_maintenance_entries_asset ON maintenance_entries(household_id, asset_id, performed_at);
+        CREATE INDEX IF NOT EXISTS idx_maintenance_entries_home ON maintenance_entries(household_id, home_id, performed_at);
+        CREATE INDEX IF NOT EXISTS idx_maintenance_entries_schedule ON maintenance_entries(schedule_id, performed_at);
+      `);
+    }
+  } finally {
+    raw.pragma('legacy_alter_table = OFF');
   }
 }

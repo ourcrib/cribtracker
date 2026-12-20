@@ -49,10 +49,13 @@ const REF_TABLES: Record<string, string> = {
 	// are resolved by existence alone (see SUBJECTLESS).
 	asset: 'home_assets',
 	maintenance: 'maintenance_entries',
+	// A residence-level document — a water-test certificate, a survey, an
+	// inspection report — hangs off the home itself (issue #126).
+	home: 'homes',
 };
 
 /** Ref types whose table has no subject_id: family-scoped, not member-scoped. */
-const SUBJECTLESS = new Set(['asset', 'maintenance']);
+const SUBJECTLESS = new Set(['asset', 'maintenance', 'home']);
 
 const MAX_BYTES = 25 * 1024 * 1024;
 
