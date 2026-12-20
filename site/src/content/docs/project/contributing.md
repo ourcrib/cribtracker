@@ -80,13 +80,13 @@ SQL.
 **Registry vs family data.** `registry.db` only maps email → familyId and holds
 `app_settings`. Per-family application data never goes there.
 
-**Never hardcode colours.** The app has 7 palettes × light and dark as CSS
+**Never hardcode colours.** The app has 8 palettes × light and dark as CSS
 variables in `web/src/app.css`, surfaced through semantic Tailwind classes
 (`bg-surface`, `text-ink`, `bg-primary`, `border-line`, …). A hardcoded hex
 renders wrong in every theme except the one you eyeballed.
 
-**Two font families.** Lora for display headings, Inter for body and UI. Not a
-third.
+**Two font families.** Plus Jakarta Sans for display headings, Inter for body
+and UI. Not a third.
 
 ## UI patterns that already exist
 

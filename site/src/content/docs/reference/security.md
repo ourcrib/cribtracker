@@ -38,7 +38,7 @@ traffic under a key that is published in the repository.
 | `registry.db` | SQLCipher, keyed by a `nido:registry` subkey |
 | `db/<familyId>.db` | SQLCipher, keyed by an HKDF subkey **derived from that family id as salt** |
 | Session tokens | Signed JWTs, 30-day expiry |
-| **Photos** | **Not encrypted on disk** |
+| **Photos** | Encrypted at rest — AES-256-GCM under the family's derived key |
 
 The encrypted file *is* the tenant boundary. There is no `WHERE family_id = ?`
 filter inside a family database because there is no need for one — see
@@ -46,24 +46,16 @@ filter inside a family database because there is no need for one — see
 
 ## What is not
 
-:::caution[Photos are stored unencrypted]
-Photo uploads are written to disk in the clear and are protected only by
-authenticated, family-scoped routes. If the underlying disk is not encrypted,
-anyone who can read that disk can read the blobs.
-
-Include them in an encrypted-at-rest backup, or encrypt the volume.
-:::
-
 :::caution[EXIF is preserved]
 A photo's original EXIF — **including GPS coordinates** — is kept as uploaded.
 Strip it before uploading anything you would rather not keep.
 :::
 
-:::caution[There is no upload size limit]
-Photo uploads are MIME-validated and family-scoped, but there is currently no
-maximum file-size check. Do not expose an upload path to untrusted or
-high-volume traffic. Terminating at a proxy that caps request body size closes
-the gap until the limit lands.
+:::note[Uploads are capped at 25 MiB]
+Every upload — avatar, photo or record attachment — is rejected with a `413`
+above 25 MiB, and the real file type is sniffed server-side rather than taken
+from the request. A proxy body cap is still cheap defense in depth, but the
+API no longer depends on one.
 :::
 
 ## Request handling
@@ -105,7 +97,8 @@ are rate-limited per token.
       to `127.0.0.1`
 - [ ] Automated volume backups running, with the key stored separately
 - [ ] A restore has been **tested**, not merely written
-- [ ] Request body size capped at the proxy, pending the upload limit
+- [ ] Request body size capped at the proxy, in addition to the API's
+      25 MiB upload limit
 
 ## Threat model in one paragraph
 

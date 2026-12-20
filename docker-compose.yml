@@ -8,9 +8,13 @@ services:
     ports:
       - "3000:3000"
     environment:
-      # Encrypted per-family namespaces + registry (Phase A). No defaults exist.
-      - NIDO_MASTER_KEY=${NIDO_MASTER_KEY:?set NIDO_MASTER_KEY in .env (openssl rand -hex 32)}
-      - NIDO_DATA_DIR=${NIDO_DATA_DIR:-/data}
+      # Encrypted per-family namespaces + registry (Phase A). No defaults exist;
+      # the API itself refuses to boot when neither spelling is set. Either
+      # name works, so an older .env needs no renaming.
+      - CRIBTRACKER_MASTER_KEY=${CRIBTRACKER_MASTER_KEY:-}
+      - NIDO_MASTER_KEY=${NIDO_MASTER_KEY:-}
+      - CRIBTRACKER_DATA_DIR=${CRIBTRACKER_DATA_DIR:-${NIDO_DATA_DIR:-/data}}
+      - NIDO_DATA_DIR=${NIDO_DATA_DIR:-${CRIBTRACKER_DATA_DIR:-/data}}
       - JWT_SECRET=${JWT_SECRET:?set JWT_SECRET in .env (openssl rand -hex 32)}
       - ADMIN_EMAIL=${ADMIN_EMAIL:-}
       - SIGNUP_ENABLED=${SIGNUP_ENABLED:-}

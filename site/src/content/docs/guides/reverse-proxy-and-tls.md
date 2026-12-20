@@ -108,12 +108,11 @@ If you put it on a public hostname:
 - **Keep it patched.** [Up to date on the roadmap](../project/roadmap/) is a
   standing item, not a done one.
 
-:::caution[There is no upload size limit yet]
-Photo uploads are validated by MIME type and scoped to the family, but there is
-currently **no maximum file-size check**. Exposing an upload path to
-untrusted or high-volume traffic is exactly the situation that makes that a
-problem. Terminate at a proxy that caps `client_max_body_size` until the
-limit lands.
+:::note[Uploads are capped at 25 MiB]
+The API rejects uploads over 25 MiB with a `413`, so a single request cannot
+exhaust disk or memory. A proxy body cap (`client_max_body_size`) is still
+worth setting — it turns oversized requests away at the edge before they
+ever reach the API.
 :::
 
 ## Health check

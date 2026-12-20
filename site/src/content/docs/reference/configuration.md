@@ -65,6 +65,7 @@ lives on a different origin.
 | `PUBLIC_URL` | `FRONTEND_URL` | Origin used in verification and password-reset emails. **Must be public, not `localhost`.** |
 | `NOTIFY_ENABLED` | *(empty — enabled)* | Runs the notification digest on a timer. Set `false` on all but one API replica. |
 | `NOTIFY_INTERVAL_MINUTES` | `60` | How often the digest checks every family. |
+| `INACTIVITY_RETIREMENT_ENABLED` | *(empty — Admin toggle decides)* | When set (`true`/`false`), pins the inactive-account retirement setting and locks the Admin panel toggle. |
 
 :::caution[`NOTIFY_ENABLED` with more than one replica]
 The digest is a timer inside the API process. Two live replicas will each try to
@@ -78,6 +79,27 @@ Verification and reset links are built from this. Left at `localhost`, your
 parents receive a link that only resolves on the server itself. Set it to your
 public origin: `https://cribtracker.example.com`.
 :::
+
+## Logging
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `LOG_LEVEL` | `info` | API log verbosity: `debug`, `info`, `warn`, `error`, `silent`. `debug` is for chasing one request, not for running. |
+| `LOG_FORMAT` | `pretty` on a terminal, `json` when piped | One JSON object per line is what log shippers want; `pretty` is for a human reading `docker compose logs`. |
+| `LOG_SKIP_PATHS` | `/health` and `/ready` | Comma-separated request paths left out of the request log. Set it empty to log those too. |
+| `LOG_SHUTDOWN_TIMEOUT_MS` | `10000` | How long the API waits for in-flight requests before giving up on a clean exit. |
+
+## Backups
+
+The [backup guide](../guides/backup-and-restore/) has the commands. The
+built-in CLI (`npm run db:backup` / `db:restore` in the `api` workspace) reads
+these:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CRIBTRACKER_BACKUP_DIR` | *(none)* | Where `backup` writes archives when `--dest` is not given. |
+| `CRIBTRACKER_BACKUP_PASSPHRASE` | *(empty — archives are unencrypted)* | Encrypts each archive at rest; restore needs the same passphrase. |
+| `CRIBTRACKER_BACKUP_KEEP` | `14` | How many recent archives `prune` keeps. |
 
 ## A complete `.env`
 

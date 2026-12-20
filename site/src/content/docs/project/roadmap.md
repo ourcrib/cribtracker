@@ -8,8 +8,8 @@ description: What is planned for CribTracker, and what is deliberately not.
 *CribTracker* leans on both senses of "crib": the cradle you rock a baby in, and
 the place you call home. The infant tracker is where it starts, not where it
 stops. A baby grows up, and the list of things needing care gets longer rather
-than shorter, so the next tracker CribTracker is built for is **home maintenance
-and care**.
+than shorter, so alongside the baby tracker CribTracker now covers **home
+maintenance and care**.
 
 The same ideas, pointed at a whole home instead of one small person: recurring
 tasks with history, reminders for what is due, shared between the people who
@@ -23,18 +23,20 @@ direction is wrong for your household, [open an issue](https://github.com/ourcri
 
 ## Planned
 
-- **Home maintenance and care tracker.** The next tracker, described above. It
-  reuses the infant tracker's patterns — history, reminders, shared access and
-  export — for the things a house needs, rather than a baby.
-- **Photo size limits and server-side EXIF stripping.** Both are known gaps —
-  there is no maximum file-size check on upload today, and original EXIF
-  (including GPS) is preserved as uploaded. Closing them removes two items from
-  the [security checklist](../reference/security/#what-is-not).
-- **Tests in CI.** `npm test` runs both workspaces locally; wiring it into a
-  workflow is straightforward and overdue.
-- **Static build of the web client.** A static export would let the UI be
-  served from a CDN while the API stays self-hosted, and would remove the Vite
-  dev server from the production path entirely.
+- **Home modules, continued.** The HOME registry, meters, schedules,
+  maintenance log, and best-effort OCR on manuals and documents are in;
+  service providers (a small family address book) and per-category schedule
+  templates are next.
+- **Server-side EXIF stripping.** Uploads are now capped at 25 MiB per file,
+  but original EXIF (including GPS) is preserved as uploaded. Stripping it on
+  upload takes one more item off the
+  [security checklist](../reference/security/#what-is-not).
+- **Unit tests in CI.** `npm test` runs both workspaces locally, and every
+  pull request's preview already runs the Playwright suite; wiring the unit
+  tests into a workflow of their own is straightforward and overdue.
+- **Static build of the web client.** The web tier already ships as a compiled
+  Node server. A static export would go further: the UI could be served from a
+  CDN while the API stays self-hosted.
 
 ## Deliberately not planned
 

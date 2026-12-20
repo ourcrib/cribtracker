@@ -11,7 +11,7 @@ derived from it, and there is no recovery path.
 
 ```bash
 # read it out of the .env you already have
-grep CRIBTRACKER_MASTER_KEY /path/to/nido/.env
+grep -E '(CRIBTRACKER|NIDO)_MASTER_KEY' /path/to/cribtracker/.env
 ```
 
 Store it **somewhere other than the data volume** — a synced password manager
@@ -69,8 +69,8 @@ hospital corridor.
 
 ## Pick a theme
 
-The theme picker in the header — the palette button — offers 7 palettes ×
-light and dark, plus a custom theme editor. The default is *forest*; *blush* is
+The theme picker in the header — the palette button — offers 8 palettes ×
+light and dark, plus a custom theme editor. The default is *Crib*; *blush* is
 there too, and it is the palette this documentation is themed in.
 
 ## What to do next
