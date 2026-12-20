@@ -14,6 +14,9 @@
 	import type { AttachmentMeta } from '$lib/api/types';
 	import { familySettingsStore } from '$lib/stores/familySettings';
 	import { DEFAULT_OCR_LANGUAGE, OCR_LANGUAGES, ocrLanguageLabel } from '$lib/ocrLanguages';
+	import AttachmentViewerModal from '$lib/components/AttachmentViewerModal.svelte';
+	import { formatFileSize } from '$lib/attachments/viewer';
+	import { FileText } from 'lucide-svelte';
 
 	export let refType: string;
 	export let refId: number;
@@ -27,6 +30,8 @@
 	let uploading = false;
 	let error = '';
 	let urls: Record<number, string> = {};
+	// Which attachment is open in the preview dialog, or null when closed.
+	let viewerId: number | null = null;
 	// Which attachment's extracted text is expanded below the gallery. One at
 	// a time keeps the compact view compact. The same panel carries the
 	// Retry OCR control.
@@ -143,28 +148,31 @@
 		}
 	}
 
-	async function remove(attachment: AttachmentMeta) {
-		if (!window.confirm(`Remove ${attachment.filename ?? 'this file'}?`)) return;
+	async function remove(attachment: AttachmentMeta): Promise<boolean> {
+		if (!window.confirm(`Remove ${attachment.filename ?? 'this file'}?`)) return false;
 		try {
 			await attachmentsAPI.remove(attachment.id);
 			dispatch('change');
+			return true;
 		} catch (e: any) {
 			error = e?.response?.data?.error || 'Could not remove that file.';
+			return false;
 		}
 	}
 
-	async function download(attachment: AttachmentMeta) {
-		try {
-			const res = await attachmentsAPI.file(attachment.id);
-			const url = URL.createObjectURL(res.data);
-			const link = document.createElement('a');
-			link.href = url;
-			link.download = attachment.filename ?? 'file';
-			link.click();
-			setTimeout(() => URL.revokeObjectURL(url), 1000);
-		} catch {
-			error = 'Could not read that file.';
-		}
+	function openViewer(attachment: AttachmentMeta) {
+		viewerId = attachment.id;
+	}
+
+	function closeViewer() {
+		viewerId = null;
+	}
+
+	async function onViewerRemove(event: CustomEvent<{ attachment: AttachmentMeta }>) {
+		const attachment = event.detail?.attachment;
+		if (!attachment) return;
+		const removed = await remove(attachment);
+		if (removed) viewerId = null;
 	}
 
 	onDestroy(() => {
@@ -194,7 +202,7 @@
 			{#each attachments as attachment (attachment.id)}
 				<li class="relative group" data-testid={`attachment-${attachment.id}`}>
 					{#if isImage(attachment) && urls[attachment.id]}
-						<button type="button" on:click={() => download(attachment)} title={attachment.filename ?? 'Photo'}>
+						<button type="button" on:click={() => openViewer(attachment)} title={attachment.filename ?? 'Photo'} aria-label={`Preview ${attachment.filename ?? 'photo'}`}>
 							<img
 								src={urls[attachment.id]}
 								alt={attachment.filename ?? 'Attachment'}
@@ -202,8 +210,16 @@
 							/>
 						</button>
 					{:else}
-						<button type="button" class="text-xs text-ink-soft underline max-w-[10rem] truncate" on:click={() => download(attachment)}>
-							{attachment.filename ?? 'File'}
+						<button
+							type="button"
+							class="inline-flex items-center gap-2 max-w-[13rem] px-2.5 h-9 rounded-md border border-line-soft bg-surface2 text-sm text-ink hover:text-accent hover:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent transition-colors"
+							title={attachment.filename ?? 'File'}
+							aria-label={`Preview ${attachment.filename ?? 'file'}`}
+							on:click={() => openViewer(attachment)}
+						>
+							<FileText class="w-4 h-4 shrink-0 text-ink-soft" aria-hidden="true" />
+							<span class="truncate">{attachment.filename ?? 'File'}</span>
+							{#if attachment.size}<span class="text-[11px] text-ink-soft shrink-0">{formatFileSize(attachment.size)}</span>{/if}
 						</button>
 					{/if}
 					{#if isSearchable(attachment)}
@@ -237,7 +253,7 @@
 			<div class="mt-2 bg-surface2 border border-line-soft rounded-md p-2">
 				<div class="flex items-center justify-between gap-2">
 					<p class="text-xs font-semibold text-ink truncate">{openAttachment.filename ?? 'Scanned file'}</p>
-					<button type="button" class="text-xs underline text-accent shrink-0" on:click={() => download(openAttachment)}>Open original</button>
+					<button type="button" class="text-xs underline text-accent shrink-0" on:click={() => openViewer(openAttachment)}>Open original</button>
 				</div>
 				{#if openAttachment.ocrText}
 					<pre class="text-xs text-ink-soft whitespace-pre-wrap bg-page border border-line-soft rounded-md p-2 mt-1 max-h-40 overflow-y-auto">{openAttachment.ocrText}</pre>
@@ -276,3 +292,13 @@
 		{/if}
 	{/if}
 </div>
+
+{#if viewerId !== null}
+	<AttachmentViewerModal
+		attachments={attachments}
+		startId={viewerId}
+		allowRemove
+		on:close={closeViewer}
+		on:remove={onViewerRemove}
+	/>
+{/if}

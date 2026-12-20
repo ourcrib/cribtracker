@@ -471,7 +471,7 @@
 						{#if attachmentsFor(r).length}
 							<div class="mt-2 flex flex-wrap items-center gap-1.5">
 								{#each attachmentsFor(r) as a (a.id)}
-									<AttachmentPreview attachment={a} variant="thumb" />
+									<AttachmentPreview attachment={a} variant="thumb" attachments={attachmentsFor(r)} />
 								{/each}
 							</div>
 						{/if}
@@ -513,7 +513,7 @@
 								{#if attachmentsFor(r).length}
 									<div class="flex flex-wrap gap-1">
 										{#each attachmentsFor(r) as a (a.id)}
-											<AttachmentPreview attachment={a} variant="chip" />
+											<AttachmentPreview attachment={a} variant="chip" attachments={attachmentsFor(r)} />
 										{/each}
 									</div>
 								{:else}

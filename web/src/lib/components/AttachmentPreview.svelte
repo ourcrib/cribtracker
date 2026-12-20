@@ -2,6 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { attachmentsAPI } from '$lib/api/attachments';
 	import type { AttachmentMeta } from '$lib/api/types';
+	import AttachmentViewerModal from '$lib/components/AttachmentViewerModal.svelte';
 	import { FileText, Paperclip } from 'lucide-svelte';
 
 	/**
@@ -14,17 +15,26 @@
 	 * client and hands back an object URL instead. Images load eagerly so the row
 	 * reads at a glance; other files wait for the click, so a page of PDFs is not
 	 * a page of downloads.
+	 *
+	 * Clicking either variant opens the in-app preview dialog rather than
+	 * auto-downloading (issue #133). Pass the row's full `attachments` so the
+	 * dialog can step across siblings of a multi-file record.
 	 */
 	export let attachment: AttachmentMeta;
 	export let variant: 'thumb' | 'chip' = 'thumb';
+	// The other files on the same record, when the caller knows them; the
+	// dialog defaults to just this file when omitted.
+	export let attachments: AttachmentMeta[] = [];
 
 	let objectUrl: string | null = null;
 	let requested = false;
 	let failed = false;
+	let viewerOpen = false;
 
 	$: isImage = String(attachment.contentType || '').startsWith('image/');
 	$: label = attachment.filename || (isImage ? 'Image' : 'File');
 	$: showThumb = variant === 'thumb' && isImage;
+	$: viewerAttachments = attachments.length ? attachments : [attachment];
 
 	function revoke() {
 		if (objectUrl) {
@@ -51,23 +61,7 @@
 	}
 
 	function open() {
-		// A prefetched thumbnail opens synchronously, which is the path a click
-		// normally takes; anything still to be fetched goes through an anchor
-		// once the bytes land, since window.open after an await reads as a popup.
-		if (objectUrl) {
-			window.open(objectUrl, '_blank', 'noopener,noreferrer');
-			return;
-		}
-		ensureUrl().then((url) => {
-			if (!url) return;
-			const a = document.createElement('a');
-			a.href = url;
-			if (isImage) a.target = '_blank';
-			else a.download = label;
-			document.body.appendChild(a);
-			a.click();
-			a.remove();
-		});
+		viewerOpen = true;
 	}
 
 	function sizeLabel(bytes: number): string {
@@ -79,6 +73,14 @@
 
 	onDestroy(revoke);
 </script>
+
+{#if viewerOpen}
+	<AttachmentViewerModal
+		attachments={viewerAttachments}
+		startId={attachment.id}
+		on:close={() => (viewerOpen = false)}
+	/>
+{/if}
 
 {#if showThumb}
 	<button
@@ -102,7 +104,7 @@
 		on:click={open}
 		title={label}
 		aria-label="Open {label}"
-		class="inline-flex items-center gap-1.5 max-w-[13rem] px-2 h-7 rounded-full border border-line-soft bg-surface2 text-xs text-ink hover:text-accent hover:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent transition-colors"
+		class="inline-flex items-center gap-1.5 max-w-[13rem] px-2 h-9 rounded-full border border-line-soft bg-surface2 text-xs text-ink hover:text-accent hover:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent transition-colors"
 	>
 		{#if isImage}<Paperclip class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />{:else}<FileText class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />{/if}
 		<span class="truncate">{label}</span>
