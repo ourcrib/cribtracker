@@ -17,7 +17,7 @@ CribTracker is a private record of the things you care for and keep. It starts a
 baby log and grows into a household record: the same app, tracking more
 members and more kinds of thing.
 
-This page describes what is in the app today. [First run →](../getting-started/first-run/)
+This page describes what is in the app today. [First run →](./getting-started/first-run/)
 gets you to a signed-in instance; [User guide →](guides/user-guide/) walks
 through day-to-day use.
 
@@ -32,7 +32,7 @@ The features are identical in both. Only who runs the server differs.
 | Your account | Yours alone | Yours, in a shared CribTracker |
 | Cost | Free | Free to use |
 
-See [Self-hosting →](../self-host/) and [My CribTracker →](../my-cribtracker/).
+See [Self-hosting →](./self-host/) and [My CribTracker →](./my-cribtracker/).
 
 ## People, not a single baby
 
@@ -257,8 +257,8 @@ so with more than one API replica it is switched on for one of them only.
 Each family chooses **How often** and **Send at** under **Settings → Family &
 tracking → Digest email**. When the timer is off, the page says so plainly
 instead of leaving you to wire up your own scheduler. See
-[Configuration →](../reference/configuration/) and
-[Architecture →](../reference/architecture/#notifications).
+[Configuration →](./reference/configuration/) and
+[Architecture →](./reference/architecture/#notifications).
 
 A separate weekly email lists **upcoming appointments, visits, and routines**.
 It is off by default and opted into per family under **Settings → Family &
@@ -391,4 +391,4 @@ data volume **and** the master key together.
   opt-in that reads as outbound — *anonymized daily sharing* under
   **Settings → Family & tracking** — is currently a stored preference with a
   24-hour totals preview, not a published feed, and only an owner or admin can
-  set it. See [Security model →](../reference/security/).
+  set it. See [Security model →](./reference/security/).
