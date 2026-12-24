@@ -3,7 +3,7 @@
 	import { notify, fail } from '$lib/stores/feedback';
 	import { accountAPI, familyAdminAPI } from '$lib/api/system';
 	import { authStore, authActions } from '$lib/stores/authStore';
-	import { startPageStore, setStartPage, ALLOWED_START_PAGES, type StartPagePath } from '$lib/startPage';
+	import { startPageStore, setStartPage, ALLOWED_START_PAGES, isStartPagePath } from '$lib/startPage';
 	import { Trash2 } from 'lucide-svelte';
 
 	/**
@@ -90,7 +90,7 @@
 				value={$startPageStore}
 				on:change={(e) => {
 					const val = e.currentTarget.value;
-					setStartPage(val);
+					if (isStartPagePath(val)) setStartPage(val);
 					notify(`Start page set to ${ALLOWED_START_PAGES.find(p => p.path === val)?.label ?? val}.`);
 				}}
 			>

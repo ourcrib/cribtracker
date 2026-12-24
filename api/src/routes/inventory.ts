@@ -9,12 +9,15 @@ import { renderInventoryAlertsEmail } from '../mail-templates';
 import { consumptionRate, coverForecast, cadenceRate, dueCycles, nextConsumptionAt, MS_PER_DAY, type AdjustmentRow } from '../inventory';
 import { emitActivity, parseConsumptionConditions, parseRuleMatch } from '../inventory-consume';
 import {
+	SOURCES,
 	consumableCategories,
 	validateConsumptionConditions, validateAmountAttr, type ConsumptionCondition,
 } from '../category-registry';
 import { familyOptionValues } from '../reminder-conditions';
 import { SIGNALS, signalByName } from '../inventory-signals';
-import { STANDARD_DIAPER_SIZES } from '../diaper-size';
+import { STANDARD_DIAPER_SIZES, diaperBilledItemId, lastDiaperItemId } from '../diaper-size';
+import { effectiveTimezone, zonedDate, zonedParts } from '../timezone';
+import { localDayCounts, localDayStartMs, localNoonIso, shiftLocalDate } from '../inventory-checkin';
 import {
 	applyScheduledConsumption, evaluateAlerts, loadRulesForFamily, signalContext,
 } from '../inventory-eval';
@@ -1057,8 +1060,416 @@ inventoryRoutes.post('/reset', zValidator('json', z.object({ confirm: z.literal(
 	await db.execute({ sql: 'DELETE FROM inventory_consumption_events' });
 	await db.execute({ sql: 'DELETE FROM inventory_consumption_rules' });
 	await db.execute({ sql: 'DELETE FROM inventory_adjustments' });
+	await db.execute({ sql: 'DELETE FROM inventory_catchups' });
 	await db.execute({ sql: 'DELETE FROM inventory_items' });
 	return c.json({ message: `Inventory reset. Removed ${Number(removed.n)} item(s) and all rules.` });
+});
+
+// ── Daily stock check-in (issue #137) ──────────────────────────────────────
+//
+// Once a day the family can confirm "what did we use since the last check?"
+// instead of trying to log every change. A check-in bills the same inventory
+// rules a logged event would — through emitActivity — but never invents rows
+// in the record tables. Only the inventory ledger and its consumption gate
+// move; the catch-up row is the idempotency key for the day.
+
+const checkinSchema = z.object({
+	forDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+	entries: z.array(z.object({
+		subjectId: z.number().int().positive().nullish(),
+		category: z.string().min(1).max(40),
+		attrs: z.record(z.string(), z.string()).nullish(),
+		missedCount: z.number().int().min(0).max(1000),
+		billedItemId: z.number().int().positive().nullish(),
+	})).default([]),
+	itemEntries: z.array(z.object({
+		itemId: z.number().int().positive(),
+		usedQuantity: z.number().positive().max(100000),
+	})).default([]),
+});
+
+interface CheckinTargets {
+	activities?: string[] | null;
+	itemIds?: number[] | null;
+}
+
+function parseCheckinTargets(raw: unknown): CheckinTargets | null {
+	if (!raw) return null;
+	try {
+		const parsed = JSON.parse(String(raw));
+		if (!parsed || typeof parsed !== 'object') return null;
+		return parsed as CheckinTargets;
+	} catch {
+		return null;
+	}
+}
+
+function memberTracksCategory(rawCategories: unknown, category: string): boolean {
+	if (rawCategories === null || rawCategories === undefined || rawCategories === '') return true;
+	try {
+		const parsed = JSON.parse(String(rawCategories));
+		if (!Array.isArray(parsed)) return true;
+		return parsed.includes(category);
+	} catch {
+		return true;
+	}
+}
+
+/**
+ * The logged rows for one subject and category over the check-in window
+ * (forDate-7 through the present), so counts can be bucketed by local day.
+ * Table, time column and predicates come from the registry, never request data.
+ */
+async function fetchCheckinCategoryRows(
+	db: any,
+	subjectId: number,
+	category: string,
+	tz: string,
+	forDate: string,
+): Promise<any[]> {
+	const src = SOURCES[category];
+	if (!src) return [];
+	const lowerIso = new Date(localDayStartMs(shiftLocalDate(forDate, -7), tz)).toISOString();
+	const clauses = ['subject_id = ?', `${src.time} >= ?`];
+	const args: any[] = [subjectId, lowerIso];
+	if (src.baseWhere) clauses.push(`(${src.baseWhere})`);
+	if (src.eventsCategory) {
+		clauses.push('category = ?');
+		args.push(src.eventsCategory);
+	}
+	const sql = `SELECT * FROM ${src.table} WHERE ${clauses.join(' AND ')}`;
+	return (await db.execute({ sql, args })).rows as any[];
+}
+
+inventoryRoutes.get('/checkin', async (c) => {
+	const db = c.get('db');
+	const settingsRes = await db.execute({
+		sql: 'SELECT timezone, stock_checkin_enabled, stock_checkin_hour, stock_checkin_window, stock_checkin_targets FROM family_settings WHERE family_id = ? LIMIT 1',
+		args: [NAMESPACE_HOUSEHOLD_ID],
+	});
+	const row = settingsRes.rows[0] as any | undefined;
+
+	if (Number(row?.stock_checkin_enabled ?? 0) !== 1) {
+		return c.json({
+			enabled: false,
+			due: false,
+			completedToday: false,
+			forDate: '',
+			window: 'yesterday',
+			checkInHour: 8,
+			prompts: [],
+			standaloneItems: [],
+		});
+	}
+
+	const tz = effectiveTimezone(row?.timezone);
+	const checkInHour = Number(row?.stock_checkin_hour ?? 8);
+	const window = (row?.stock_checkin_window ?? 'yesterday') === 'today' ? 'today' : 'yesterday';
+	const nowMs = Date.now();
+	const today = zonedDate(nowMs, tz);
+	const forDate = window === 'today' ? today : shiftLocalDate(today, -1);
+
+	const completed = await db.execute({
+		sql: 'SELECT 1 FROM inventory_catchups WHERE for_date = ? LIMIT 1',
+		args: [forDate],
+	});
+	const completedToday = completed.rows.length > 0;
+	const due = zonedParts(nowMs, tz).hour >= checkInHour && !completedToday;
+
+	const targets = parseCheckinTargets(row?.stock_checkin_targets);
+	const activityFilter = Array.isArray(targets?.activities) ? targets!.activities! : null;
+
+	const allRuleRows = (await db.execute({
+		sql: `SELECT r.id, r.source_category, r.subject_id, r.conditions, r.units_per_use, r.amount_per_use, r.consume_carry,
+		             i.id AS item_id, i.name, i.variant, i.category AS item_category, i.quantity, i.unit
+		      FROM inventory_consumption_rules r
+		      JOIN inventory_items i ON i.id = r.item_id AND i.active = 1
+		      WHERE r.active = 1 AND (r.amount_attr IS NULL OR r.amount_attr = '')`,
+		args: [],
+	})).rows as any[];
+	const ruleRows = activityFilter
+		? allRuleRows.filter((r) => activityFilter.includes(String(r.source_category)))
+		: allRuleRows;
+
+	const memberRows = (await db.execute({
+		sql: `SELECT fm.id AS member_id, fm.name, fm.categories,
+		             COALESCE(fm.legacy_subject_id, s.id) AS subject_id
+		      FROM family_members fm
+		      LEFT JOIN subjects s ON s.id = fm.id AND s.household_id = fm.household_id
+		      WHERE fm.household_id = ? AND COALESCE(fm.trackable, 1) = 1
+		            AND COALESCE(fm.legacy_subject_id, s.id) IS NOT NULL`,
+		args: [NAMESPACE_HOUSEHOLD_ID],
+	})).rows as any[];
+	const members = memberRows.map((m) => ({
+		memberId: Number(m.member_id),
+		name: String(m.name ?? ''),
+		categories: m.categories,
+		subjectId: Number(m.subject_id),
+	}));
+	const memberBySubject = new Map<number, (typeof members)[number]>();
+	for (const m of members) {
+		if (!memberBySubject.has(m.subjectId)) memberBySubject.set(m.subjectId, m);
+	}
+
+	interface RuleGroup {
+		subjectId: number | null;
+		category: string;
+		conditions: string | null;
+		rules: any[];
+	}
+	const groups = new Map<string, RuleGroup>();
+	for (const r of ruleRows) {
+		const subjectId = r.subject_id === null || r.subject_id === undefined ? null : Number(r.subject_id);
+		const conditions = r.conditions == null ? null : String(r.conditions);
+		const key = `${subjectId ?? 'household'}|${String(r.source_category)}|${conditions ?? ''}`;
+		let group = groups.get(key);
+		if (!group) {
+			group = { subjectId, category: String(r.source_category), conditions, rules: [] };
+			groups.set(key, group);
+		}
+		group.rules.push(r);
+	}
+
+	const countsCache = new Map<string, Map<string, number>>();
+	const dayCountsFor = async (subjectId: number, category: string): Promise<Map<string, number>> => {
+		const key = `${subjectId}|${category}`;
+		const cached = countsCache.get(key);
+		if (cached) return cached;
+		const rows = await fetchCheckinCategoryRows(db, subjectId, category, tz, forDate);
+		const src = SOURCES[category];
+		const counts = src
+			? localDayCounts(rows, (r) => (r as any)[src.time], tz)
+			: new Map<string, number>();
+		countsCache.set(key, counts);
+		return counts;
+	};
+
+	const prompts: any[] = [];
+	for (const group of groups.values()) {
+		const conds = parseConsumptionConditions(group.conditions);
+		const attrs = conds.length
+			? Object.fromEntries(conds.map((cond) => [cond.attr, cond.values?.[0] || 'any']))
+			: {};
+		const category = group.category;
+		const categoryLabel = SOURCES[category]?.label ?? category;
+		const affectedRules = group.rules.map((r) => ({
+			itemId: Number(r.item_id),
+			itemName: String(r.name),
+			variant: r.variant ?? null,
+			category: String(r.item_category),
+			quantity: Number(r.quantity),
+			unit: r.unit ?? 'count',
+			unitsPerUse: Number(r.units_per_use ?? 1) || 1,
+			amountPerUse: Number(r.amount_per_use ?? 1) || 1,
+			consumeCarry: Number(r.consume_carry ?? 0),
+		}));
+
+		const subjects: Array<{ promptSubjectId: number | null; subjectName: string; countSubjectId: number | null }> = [];
+		if (group.subjectId === null) {
+			const tracking = members.filter((m) => memberTracksCategory(m.categories, category));
+			if (tracking.length > 0) {
+				for (const m of tracking) {
+					subjects.push({
+						promptSubjectId: m.memberId,
+						subjectName: m.name,
+						countSubjectId: m.subjectId,
+					});
+				}
+			} else {
+				subjects.push({ promptSubjectId: null, subjectName: 'Household', countSubjectId: null });
+			}
+		} else {
+			const m = memberBySubject.get(group.subjectId);
+			if (!m) continue;
+			subjects.push({ promptSubjectId: m.memberId, subjectName: m.name, countSubjectId: m.subjectId });
+		}
+
+		for (const s of subjects) {
+			let loggedCount = 0;
+			let sevenDayAvg = 0;
+			let packs: any[] = [];
+			let defaultItemId: number | null = null;
+
+			if (s.countSubjectId !== null) {
+				const counts = await dayCountsFor(s.countSubjectId, category);
+				loggedCount = counts.get(forDate) ?? 0;
+				let weekTotal = 0;
+				for (let k = 1; k <= 7; k++) {
+					weekTotal += counts.get(shiftLocalDate(forDate, -k)) ?? 0;
+				}
+				sevenDayAvg = Math.round((weekTotal / 7) * 10) / 10;
+
+				if (category === 'diapers') {
+					packs = ((await db.execute({
+						sql: `SELECT i.id, i.name, i.variant, i.quantity
+						      FROM inventory_items i
+						      WHERE i.active = 1 AND i.category = 'diapers'
+						        AND (i.subject_id = ? OR i.subject_id IS NULL)
+						        AND EXISTS (
+						          SELECT 1 FROM inventory_consumption_rules r
+						          WHERE r.item_id = i.id AND r.active = 1 AND r.source_category = 'diapers'
+						        )
+						      ORDER BY (i.subject_id IS NULL), i.id`,
+						args: [s.countSubjectId],
+					})).rows as any[]).map((i) => ({
+						id: Number(i.id),
+						name: String(i.name),
+						variant: i.variant === null || i.variant === undefined ? null : String(i.variant),
+						quantity: i.quantity === null || i.quantity === undefined ? null : Number(i.quantity),
+					}));
+					const ids = new Set(packs.map((p) => p.id));
+					const last = await lastDiaperItemId(db, s.countSubjectId);
+					const inferred = await diaperBilledItemId(db, s.countSubjectId);
+					defaultItemId =
+						(last !== null && ids.has(last) ? last : null) ??
+						(inferred !== null && inferred !== undefined && ids.has(inferred) ? inferred : null) ??
+						packs[0]?.id ??
+						null;
+				}
+			}
+
+			prompts.push({
+				subjectId: s.promptSubjectId,
+				subjectName: s.subjectName,
+				category,
+				categoryLabel,
+				attrs,
+				loggedCount,
+				sevenDayAvg,
+				packs,
+				defaultItemId,
+				affectedRules,
+			});
+		}
+	}
+
+	const standaloneItems: any[] = [];
+	const seenItemIds = new Set<number>();
+	for (const rawItemId of Array.isArray(targets?.itemIds) ? targets!.itemIds! : []) {
+		const itemId = Number(rawItemId);
+		if (!Number.isInteger(itemId) || itemId <= 0 || seenItemIds.has(itemId)) continue;
+		seenItemIds.add(itemId);
+		const item = (await db.execute({
+			sql: 'SELECT id, name, variant, unit, quantity FROM inventory_items WHERE id = ? AND active = 1',
+			args: [itemId],
+		})).rows[0] as any | undefined;
+		if (!item) continue;
+		standaloneItems.push({
+			itemId: Number(item.id),
+			name: String(item.name),
+			variant: item.variant ?? null,
+			unit: item.unit ?? 'count',
+			quantity: Number(item.quantity),
+		});
+	}
+
+	return c.json({
+		enabled: true,
+		due,
+		completedToday,
+		forDate,
+		window,
+		checkInHour,
+		prompts,
+		standaloneItems,
+	});
+});
+
+inventoryRoutes.post('/checkin', zValidator('json', checkinSchema), async (c) => {
+	const db = c.get('db');
+	const userId = c.get('userId');
+	const body = c.req.valid('json');
+
+	const settingsRow = (await db.execute({
+		sql: 'SELECT timezone, stock_checkin_window FROM family_settings WHERE family_id = ? LIMIT 1',
+		args: [NAMESPACE_HOUSEHOLD_ID],
+	})).rows[0] as any | undefined;
+	const tz = effectiveTimezone(settingsRow?.timezone);
+	const windowMode = (settingsRow?.stock_checkin_window ?? 'yesterday') === 'today' ? 'today' : 'yesterday';
+
+	const today = zonedDate(Date.now(), tz);
+	const occurredAt = body.forDate < today ? localNoonIso(body.forDate, tz) : new Date().toISOString();
+	const anyAmount = body.entries.some((e) => e.missedCount > 0) || body.itemEntries.some((e) => e.usedQuantity > 0);
+	const status = anyAmount ? 'submitted' : 'nothing_missed';
+
+	const existing = await db.execute({
+		sql: 'SELECT 1 FROM inventory_catchups WHERE for_date = ? LIMIT 1',
+		args: [body.forDate],
+	});
+	if (existing.rows.length > 0) {
+		return c.json({ alreadyCompleted: true, message: 'Already completed by another caregiver.' });
+	}
+
+	const now = new Date().toISOString();
+	let catchupId: number;
+	try {
+		const ins = await db.execute({
+			sql: `INSERT INTO inventory_catchups (for_date, window_mode, status, summary_json, created_by, created_at)
+			      VALUES (?, ?, ?, ?, ?, ?)`,
+			args: [body.forDate, windowMode, status, null, userId, now],
+		});
+		catchupId = Number(ins.lastInsertRowid);
+	} catch (err) {
+		if (/unique/i.test(String((err as any)?.message ?? err))) {
+			return c.json({ alreadyCompleted: true, message: 'Already completed by another caregiver.' });
+		}
+		throw err;
+	}
+
+	const applied: string[] = [];
+	for (let i = 0; i < body.entries.length; i++) {
+		const entry = body.entries[i];
+		if (!entry || !(entry.missedCount > 0)) continue;
+		let subjectId: number | null = null;
+		if (entry.subjectId != null) {
+			const scope = await resolveTrackableMember(db, userId, entry.subjectId);
+			if (!scope) continue;
+			subjectId = scope.subjectId;
+		}
+		const pin = entry.category === 'diapers'
+			? { pinCategory: 'diapers', billedItem: entry.billedItemId ?? null }
+			: {};
+		const names = await emitActivity(db, {
+			category: entry.category,
+			refTable: 'inventory_catchups',
+			refId: catchupId * 1000 + i,
+			subjectId,
+			units: entry.missedCount,
+			attrs: entry.attrs ?? undefined,
+			...pin,
+			occurredAt,
+			source: 'catchup',
+			createdBy: userId,
+		});
+		applied.push(...names);
+	}
+
+	const updatedAt = new Date().toISOString();
+	for (const ie of body.itemEntries) {
+		if (!(ie.usedQuantity > 0)) continue;
+		const item = (await db.execute({
+			sql: 'SELECT id, name FROM inventory_items WHERE id = ?',
+			args: [ie.itemId],
+		})).rows[0] as any | undefined;
+		if (!item) continue;
+		await db.execute({
+			sql: `INSERT INTO inventory_adjustments (item_id, change, reason, source, note, created_by, created_at)
+			      VALUES (?, ?, 'used', 'catchup', ?, ?, ?)`,
+			args: [ie.itemId, -ie.usedQuantity, `Daily check-in estimate (${body.forDate})`, userId, occurredAt],
+		});
+		await db.execute({
+			sql: 'UPDATE inventory_items SET quantity = MAX(0, quantity - ?), updated_at = ? WHERE id = ?',
+			args: [ie.usedQuantity, updatedAt, ie.itemId],
+		});
+		applied.push(String(item.name));
+	}
+
+	return c.json({
+		alreadyCompleted: false,
+		status,
+		appliedItems: [...new Set(applied)],
+		message: status === 'submitted' ? 'Catch-up saved.' : 'Marked as nothing missed.',
+	});
 });
 
 const ruleSchema = z.object({

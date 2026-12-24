@@ -37,7 +37,7 @@ export interface ActivityEmit {
 	refTable: string;
 	/** The record's id — the idempotency key together with the table. */
 	refId: number;
-	subjectId: number;
+	subjectId: number | null;
 	/** Units this event represents. One logged record is one unit by default. */
 	units?: number;
 	/** Attribute values read off the record, keyed by the registry's attribute keys. */
@@ -64,6 +64,10 @@ export interface ActivityEmit {
 	 * bills, and `billedItem` only addresses direct-amount rules.
 	 */
 	pinCategory?: string;
+	/** ISO instant the consumption is recorded at (backdatable for catch-ups). */
+	occurredAt?: string;
+	/** Where consumption came from: 'event' (a logged record) or 'catchup' (a daily check-in). */
+	source?: 'event' | 'catchup';
 	createdBy?: string | null;
 }
 
@@ -210,6 +214,8 @@ export async function emitActivity(db: any, emit: ActivityEmit): Promise<string[
 		const n = Number.isFinite(nRaw) && nRaw >= 1 ? nRaw : 1;
 		const per = Number(rule.amount_per_use ?? 1);
 		const now = new Date().toISOString();
+		const occurredAt = emit.occurredAt ?? new Date().toISOString();
+		const source = emit.source ?? 'event';
 
 		// The event's own quantity bills directly, one ledger row per event
 		// (the gate above has already deduplicated the record): the `amount`
@@ -223,8 +229,8 @@ export async function emitActivity(db: any, emit: ActivityEmit): Promise<string[
 			if (!Number.isFinite(amount) || amount <= 0) continue;
 			await db.execute({
 				sql: `INSERT INTO inventory_adjustments (item_id, rule_id, change, reason, ref_table, ref_id, created_by, created_at, source)
-				      VALUES (?, ?, ?, 'used', ?, ?, ?, ?, 'event')`,
-				args: [rule.item_id, rule.id, -amount, emit.refTable, emit.refId, emit.createdBy ?? null, now],
+				      VALUES (?, ?, ?, 'used', ?, ?, ?, ?, ?)`,
+				args: [rule.item_id, rule.id, -amount, emit.refTable, emit.refId, emit.createdBy ?? null, occurredAt, source],
 			});
 			await db.execute({
 				sql: 'UPDATE inventory_items SET quantity = MAX(0, quantity - ?), updated_at = ? WHERE id = ?',
@@ -242,8 +248,8 @@ export async function emitActivity(db: any, emit: ActivityEmit): Promise<string[
 			const change = -(whole * per);
 			await db.execute({
 				sql: `INSERT INTO inventory_adjustments (item_id, rule_id, change, reason, ref_table, ref_id, created_by, created_at, source)
-				      VALUES (?, ?, ?, 'used', ?, ?, ?, ?, 'event')`,
-				args: [rule.item_id, rule.id, change, emit.refTable, emit.refId, emit.createdBy ?? null, now],
+				      VALUES (?, ?, ?, 'used', ?, ?, ?, ?, ?)`,
+				args: [rule.item_id, rule.id, change, emit.refTable, emit.refId, emit.createdBy ?? null, occurredAt, source],
 			});
 			await db.execute({
 				sql: 'UPDATE inventory_items SET quantity = MAX(0, quantity - ?), updated_at = ? WHERE id = ?',

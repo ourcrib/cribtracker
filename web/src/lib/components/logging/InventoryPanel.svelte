@@ -2,6 +2,7 @@
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { inventoryAPI } from '$lib/api/inventory';
 	import type { InventoryItem, InventoryAlert, DiaperBand, ConsumableActivity } from '$lib/api/types';
+	import { familySettingsStore } from '$lib/stores/familySettings';
 	import { defaultMemberId } from '$lib/shared';
 	import { zonedOptions } from '$lib/logging/format';
 	import { filterInventory } from '$lib/inventory/filter';
@@ -131,6 +132,9 @@
 	let loading = true;
 	let error = '';
 	let notice = '';
+	// Set after saving an event-linked item while the family has not turned
+	// on the daily stock check-in yet (#137).
+	let showCheckinHint = false;
 
 	let showAdd = false;
 	let name = '';
@@ -328,6 +332,7 @@
 
 	function openAdd() {
 		showAdd = true;
+		showCheckinHint = false;
 		memberId = BABY_CATEGORIES.has(category) ? selectedMemberId : null;
 		name = ''; variant = ''; quantity = ''; packSize = ''; leadDays = '';
 		consumeQty = '';
@@ -351,6 +356,7 @@
 		if (!name.trim()) { error = 'Give the item a name.'; return; }
 		saving = true;
 		error = '';
+		const eventLinked = linkedToLogs && !!currentActivity;
 		try {
 			await inventoryAPI.create({
 				memberId,
@@ -384,6 +390,7 @@
 			});
 			showAdd = false;
 			notice = 'Item added.';
+			showCheckinHint = eventLinked && $familySettingsStore?.stockCheckinEnabled !== true;
 			await load();
 			dispatch('refresh');
 		} catch (e: any) {
@@ -587,6 +594,12 @@
 
 	{#if error}<p class="text-danger-text text-sm mb-2">{error}</p>{/if}
 	{#if notice}<p class="text-xs text-ink-soft mb-2">{notice}</p>{/if}
+	{#if showCheckinHint && $familySettingsStore?.stockCheckinEnabled !== true}
+		<p class="text-xs text-ink-soft mb-2" data-testid="stock-checkin-hint">
+			Forget to log sometimes?
+			<a href="/settings" class="text-link underline">Turn on a daily stock check-in in Settings →</a>
+		</p>
+	{/if}
 
 	{#if showAdd}
 		<form on:submit={save} class="border border-line-soft rounded-lg p-4 mb-4 space-y-3 bg-surface2">

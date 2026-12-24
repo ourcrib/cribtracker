@@ -162,7 +162,7 @@
 									{:else}
 										<button
 											type="button"
-											on:click={() => { setStartPage(currentPath); showAccountMenu = false; }}
+											on:click={() => { if (isStartPagePath(currentPath)) setStartPage(currentPath); showAccountMenu = false; }}
 											class="w-full text-left px-4 py-2 text-xs text-ink-soft hover:text-ink hover:bg-surface2 border-b border-line-soft font-semibold"
 										>
 											📌 Pin this page as start

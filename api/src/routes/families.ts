@@ -187,6 +187,10 @@ function settingsShape(row: any) {
 		// what the UI shows and what the scheduler reads.
 		digestSendHour: row?.digest_send_hour == null ? null : Number(row.digest_send_hour),
 		appointmentSendHour: row?.appointment_send_hour == null ? null : Number(row.appointment_send_hour),
+		stockCheckinEnabled: Number(row?.stock_checkin_enabled ?? 0) === 1,
+		stockCheckinHour: Number(row?.stock_checkin_hour ?? 8),
+		stockCheckinWindow: (row?.stock_checkin_window ?? 'yesterday') === 'today' ? 'today' : 'yesterday',
+		stockCheckinTargets: parseJson<{ activities?: string[] | null; itemIds?: number[] } | null>(row?.stock_checkin_targets, null),
 	};
 }
 
@@ -277,6 +281,13 @@ const settingsSchema = z.object({
 	// 25 and silently never hear from CribTracker again.
 	digestSendHour: z.number().int().min(0).max(23).nullable().optional(),
 	appointmentSendHour: z.number().int().min(0).max(23).nullable().optional(),
+	stockCheckinEnabled: z.boolean().optional(),
+	stockCheckinHour: z.number().int().min(0).max(23).optional(),
+	stockCheckinWindow: z.enum(['yesterday', 'today']).optional(),
+	stockCheckinTargets: z.object({
+		activities: z.array(z.string().max(40)).max(40).nullish(),
+		itemIds: z.array(z.number().int().positive()).max(200).nullish(),
+	}).nullish(),
 });
 
 const HOME_ID_PRIMARY = 1;
@@ -1148,7 +1159,7 @@ async function handleGetSettings(c: Context<AuthEnv>) {
 	if (!role) return c.json({ error: 'No family access' }, 403);
 
 	const res = await db.execute({
-		sql: 'SELECT categories, category_options, share_anonymized_daily, stage_categories, digest_frequency, digest_sent_at, appointment_notifications, appointment_notifications_sent_at, feed_grouping_minutes, breast_timer_auto_stop_minutes, breast_feed_default_oz, breast_feed_default_basis, breast_feed_default_oz_left, breast_feed_default_oz_right, ocr_language, timezone, digest_send_hour, appointment_send_hour FROM family_settings WHERE family_id = ? LIMIT 1',
+		sql: 'SELECT categories, category_options, share_anonymized_daily, stage_categories, digest_frequency, digest_sent_at, appointment_notifications, appointment_notifications_sent_at, feed_grouping_minutes, breast_timer_auto_stop_minutes, breast_feed_default_oz, breast_feed_default_basis, breast_feed_default_oz_left, breast_feed_default_oz_right, ocr_language, timezone, digest_send_hour, appointment_send_hour, stock_checkin_enabled, stock_checkin_hour, stock_checkin_window, stock_checkin_targets FROM family_settings WHERE family_id = ? LIMIT 1',
 		args: [NAMESPACE_HOUSEHOLD_ID],
 	});
 	const row = res.rows[0] || null;
@@ -1167,13 +1178,13 @@ async function handleUpdateSettings(c: Context<AuthEnv>) {
 	const role = await familyAccess(c);
 	if (!role) return c.json({ error: 'No family access' }, 403);
 
-	const { categories, categoryOptions, stageCategories, shareAnonymizedDaily, digestFrequency, appointmentNotifications, feedGroupingMinutes, breastTimerAutoStopMinutes, breastFeedDefaultOz, breastFeedDefaultBasis, breastFeedDefaultOzLeft, breastFeedDefaultOzRight, ocrLanguage, timezone, digestSendHour, appointmentSendHour } = (c.req as any).valid('json');
+	const { categories, categoryOptions, stageCategories, shareAnonymizedDaily, digestFrequency, appointmentNotifications, feedGroupingMinutes, breastTimerAutoStopMinutes, breastFeedDefaultOz, breastFeedDefaultBasis, breastFeedDefaultOzLeft, breastFeedDefaultOzRight, ocrLanguage, timezone, digestSendHour, appointmentSendHour, stockCheckinEnabled, stockCheckinHour, stockCheckinWindow, stockCheckinTargets } = (c.req as any).valid('json');
 	if (shareAnonymizedDaily !== undefined && !(await familyAccess(c, ['owner', 'admin']))) {
 		return c.json({ error: 'Only an owner or admin can change anonymized sharing' }, 403);
 	}
 
 	const existing = await db.execute({
-		sql: 'SELECT categories, category_options, share_anonymized_daily, stage_categories, digest_frequency, digest_sent_at, appointment_notifications, appointment_notifications_sent_at, feed_grouping_minutes, breast_timer_auto_stop_minutes, breast_feed_default_oz, breast_feed_default_basis, breast_feed_default_oz_left, breast_feed_default_oz_right, ocr_language, timezone, digest_send_hour, appointment_send_hour FROM family_settings WHERE family_id = ?',
+		sql: 'SELECT categories, category_options, share_anonymized_daily, stage_categories, digest_frequency, digest_sent_at, appointment_notifications, appointment_notifications_sent_at, feed_grouping_minutes, breast_timer_auto_stop_minutes, breast_feed_default_oz, breast_feed_default_basis, breast_feed_default_oz_left, breast_feed_default_oz_right, ocr_language, timezone, digest_send_hour, appointment_send_hour, stock_checkin_enabled, stock_checkin_hour, stock_checkin_window, stock_checkin_targets FROM family_settings WHERE family_id = ?',
 		args: [NAMESPACE_HOUSEHOLD_ID],
 	});
 
@@ -1182,8 +1193,8 @@ async function handleUpdateSettings(c: Context<AuthEnv>) {
 			// Every column has to be listed, or the first write to a family with no
 			// settings row silently drops whichever ones are missing — which is how
 			// the digest frequency failed to persist.
-			sql: 'INSERT INTO family_settings (family_id, categories, category_options, stage_categories, digest_frequency, share_anonymized_daily, appointment_notifications, feed_grouping_minutes, breast_timer_auto_stop_minutes, breast_feed_default_oz, breast_feed_default_basis, breast_feed_default_oz_left, breast_feed_default_oz_right, ocr_language, timezone, digest_send_hour, appointment_send_hour) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-			args: [NAMESPACE_HOUSEHOLD_ID, categories ? JSON.stringify(categories) : null, categoryOptions ? JSON.stringify(categoryOptions) : JSON.stringify({}), stageCategories ? JSON.stringify(stageCategories) : null, digestFrequency ?? null, shareAnonymizedDaily ? 1 : 0, appointmentNotifications ? 1 : 0, feedGroupingMinutes ?? DEFAULT_FEED_GROUPING_MINUTES, breastTimerAutoStopMinutes ?? DEFAULT_BREAST_TIMER_AUTO_STOP_MINUTES, breastFeedDefaultOz ?? null, breastFeedDefaultBasis ?? null, breastFeedDefaultOzLeft ?? null, breastFeedDefaultOzRight ?? null, ocrLanguage ?? DEFAULT_OCR_LANGUAGE, timezone ?? null, digestSendHour ?? null, appointmentSendHour ?? null],
+			sql: 'INSERT INTO family_settings (family_id, categories, category_options, stage_categories, digest_frequency, share_anonymized_daily, appointment_notifications, feed_grouping_minutes, breast_timer_auto_stop_minutes, breast_feed_default_oz, breast_feed_default_basis, breast_feed_default_oz_left, breast_feed_default_oz_right, ocr_language, timezone, digest_send_hour, appointment_send_hour, stock_checkin_enabled, stock_checkin_hour, stock_checkin_window, stock_checkin_targets) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+			args: [NAMESPACE_HOUSEHOLD_ID, categories ? JSON.stringify(categories) : null, categoryOptions ? JSON.stringify(categoryOptions) : JSON.stringify({}), stageCategories ? JSON.stringify(stageCategories) : null, digestFrequency ?? null, shareAnonymizedDaily ? 1 : 0, appointmentNotifications ? 1 : 0, feedGroupingMinutes ?? DEFAULT_FEED_GROUPING_MINUTES, breastTimerAutoStopMinutes ?? DEFAULT_BREAST_TIMER_AUTO_STOP_MINUTES, breastFeedDefaultOz ?? null, breastFeedDefaultBasis ?? null, breastFeedDefaultOzLeft ?? null, breastFeedDefaultOzRight ?? null, ocrLanguage ?? DEFAULT_OCR_LANGUAGE, timezone ?? null, digestSendHour ?? null, appointmentSendHour ?? null, stockCheckinEnabled ? 1 : 0, stockCheckinHour ?? 8, stockCheckinWindow ?? 'yesterday', stockCheckinTargets != null ? JSON.stringify(stockCheckinTargets) : null],
 		});
 	} else {
 		const cur = settingsShape(existing.rows[0]);
@@ -1214,14 +1225,18 @@ async function handleUpdateSettings(c: Context<AuthEnv>) {
 		// local hour. `??` would make clearing impossible.
 		const nextDigestSendHour = digestSendHour !== undefined ? digestSendHour : cur.digestSendHour;
 		const nextAppointmentSendHour = appointmentSendHour !== undefined ? appointmentSendHour : cur.appointmentSendHour;
+		const nextStockCheckinEnabled = stockCheckinEnabled !== undefined ? stockCheckinEnabled : cur.stockCheckinEnabled;
+		const nextStockCheckinHour = stockCheckinHour !== undefined ? stockCheckinHour : cur.stockCheckinHour;
+		const nextStockCheckinWindow = stockCheckinWindow !== undefined ? stockCheckinWindow : cur.stockCheckinWindow;
+		const nextStockCheckinTargets = stockCheckinTargets !== undefined ? stockCheckinTargets : cur.stockCheckinTargets;
 		await db.execute({
-			sql: 'UPDATE family_settings SET categories = ?, category_options = ?, stage_categories = ?, digest_frequency = ?, share_anonymized_daily = ?, appointment_notifications = ?, feed_grouping_minutes = ?, breast_timer_auto_stop_minutes = ?, breast_feed_default_oz = ?, breast_feed_default_basis = ?, breast_feed_default_oz_left = ?, breast_feed_default_oz_right = ?, ocr_language = ?, timezone = ?, digest_send_hour = ?, appointment_send_hour = ?, updated_at = ? WHERE family_id = ?',
-			args: [nextCategories ? JSON.stringify(nextCategories) : null, JSON.stringify(nextOptions ?? {}), nextStageCategories ? JSON.stringify(nextStageCategories) : null, nextDigest, nextShare ? 1 : 0, nextAppointmentNotifications ? 1 : 0, nextFeedGroupingMinutes, nextBreastTimerAutoStopMinutes, nextBreastFeedDefaultOz ?? null, nextBreastFeedDefaultBasis ?? null, nextBreastFeedDefaultOzLeft ?? null, nextBreastFeedDefaultOzRight ?? null, nextOcrLanguage, nextTimezone, nextDigestSendHour, nextAppointmentSendHour, isoNow(), NAMESPACE_HOUSEHOLD_ID],
+			sql: 'UPDATE family_settings SET categories = ?, category_options = ?, stage_categories = ?, digest_frequency = ?, share_anonymized_daily = ?, appointment_notifications = ?, feed_grouping_minutes = ?, breast_timer_auto_stop_minutes = ?, breast_feed_default_oz = ?, breast_feed_default_basis = ?, breast_feed_default_oz_left = ?, breast_feed_default_oz_right = ?, ocr_language = ?, timezone = ?, digest_send_hour = ?, appointment_send_hour = ?, stock_checkin_enabled = ?, stock_checkin_hour = ?, stock_checkin_window = ?, stock_checkin_targets = ?, updated_at = ? WHERE family_id = ?',
+			args: [nextCategories ? JSON.stringify(nextCategories) : null, JSON.stringify(nextOptions ?? {}), nextStageCategories ? JSON.stringify(nextStageCategories) : null, nextDigest, nextShare ? 1 : 0, nextAppointmentNotifications ? 1 : 0, nextFeedGroupingMinutes, nextBreastTimerAutoStopMinutes, nextBreastFeedDefaultOz ?? null, nextBreastFeedDefaultBasis ?? null, nextBreastFeedDefaultOzLeft ?? null, nextBreastFeedDefaultOzRight ?? null, nextOcrLanguage, nextTimezone, nextDigestSendHour, nextAppointmentSendHour, nextStockCheckinEnabled ? 1 : 0, nextStockCheckinHour, nextStockCheckinWindow, nextStockCheckinTargets != null ? JSON.stringify(nextStockCheckinTargets) : null, isoNow(), NAMESPACE_HOUSEHOLD_ID],
 		});
 	}
 
 	const fres = await db.execute({
-		sql: 'SELECT categories, category_options, share_anonymized_daily, stage_categories, digest_frequency, digest_sent_at, appointment_notifications, appointment_notifications_sent_at, feed_grouping_minutes, breast_timer_auto_stop_minutes, breast_feed_default_oz, breast_feed_default_basis, breast_feed_default_oz_left, breast_feed_default_oz_right, ocr_language, timezone, digest_send_hour, appointment_send_hour FROM family_settings WHERE family_id = ?',
+		sql: 'SELECT categories, category_options, share_anonymized_daily, stage_categories, digest_frequency, digest_sent_at, appointment_notifications, appointment_notifications_sent_at, feed_grouping_minutes, breast_timer_auto_stop_minutes, breast_feed_default_oz, breast_feed_default_basis, breast_feed_default_oz_left, breast_feed_default_oz_right, ocr_language, timezone, digest_send_hour, appointment_send_hour, stock_checkin_enabled, stock_checkin_hour, stock_checkin_window, stock_checkin_targets FROM family_settings WHERE family_id = ?',
 		args: [NAMESPACE_HOUSEHOLD_ID],
 	});
 	return c.json({ message: 'Settings updated', settings: settingsShape(fres.rows[0]), anonymizedPreview: await buildAnonymizedDailyPreview(db) });
@@ -1300,7 +1315,7 @@ async function handleExportFamily(c: Context<AuthEnv>) {
 	// local send hours are display/routing preferences, not records, and the
 	// export deliberately does not carry them. The breast-feed estimate
 	// (issue #100) is a family preference like feed grouping, so it travels too.
-	const familySettingsRow = (await db.execute({ sql: 'SELECT categories, category_options, share_anonymized_daily, stage_categories, digest_frequency, digest_sent_at, appointment_notifications, appointment_notifications_sent_at, feed_grouping_minutes, breast_timer_auto_stop_minutes, breast_feed_default_oz, breast_feed_default_basis, breast_feed_default_oz_left, breast_feed_default_oz_right, ocr_language FROM family_settings WHERE family_id = ?', args: [NAMESPACE_HOUSEHOLD_ID] })).rows[0];
+	const familySettingsRow = (await db.execute({ sql: 'SELECT categories, category_options, share_anonymized_daily, stage_categories, digest_frequency, digest_sent_at, appointment_notifications, appointment_notifications_sent_at, feed_grouping_minutes, breast_timer_auto_stop_minutes, breast_feed_default_oz, breast_feed_default_basis, breast_feed_default_oz_left, breast_feed_default_oz_right, ocr_language, stock_checkin_enabled, stock_checkin_hour, stock_checkin_window, stock_checkin_targets FROM family_settings WHERE family_id = ?', args: [NAMESPACE_HOUSEHOLD_ID] })).rows[0];
 	const invitations = (await db.execute({
 		sql: 'SELECT email, status, created_at FROM family_invitations WHERE family_id = ? ORDER BY created_at',
 		args: [NAMESPACE_HOUSEHOLD_ID],
@@ -1317,6 +1332,10 @@ async function handleExportFamily(c: Context<AuthEnv>) {
 		breastFeedDefaultOzRight: familySettingsRow.breast_feed_default_oz_right == null ? null : Number(familySettingsRow.breast_feed_default_oz_right),
 		// The default document language travels with the backup (issue #99).
 		ocrLanguage: isSupportedOcrLanguage(familySettingsRow.ocr_language) ? String(familySettingsRow.ocr_language) : DEFAULT_OCR_LANGUAGE,
+		stockCheckinEnabled: Number(familySettingsRow.stock_checkin_enabled ?? 0) === 1,
+		stockCheckinHour: Number(familySettingsRow.stock_checkin_hour ?? 8),
+		stockCheckinWindow: (familySettingsRow.stock_checkin_window ?? 'yesterday') === 'today' ? 'today' : 'yesterday',
+		stockCheckinTargets: parseJson<{ activities?: string[] | null; itemIds?: number[] } | null>(familySettingsRow.stock_checkin_targets, null),
 	} : null;
 	exportData.invitations = invitations.map((r) => ({ email: r?.email, status: r?.status, createdAt: r?.created_at }));
 	return c.json(exportData);
@@ -1467,11 +1486,15 @@ await db.execute({ sql: `INSERT INTO feedings (subject_id, start_time, end_time,
 		// a restored family keeps it; a backup without the key restores English
 		// (issue #99).
 		const ocrLang = isSupportedOcrLanguage(body.settings.ocrLanguage) ? body.settings.ocrLanguage : DEFAULT_OCR_LANGUAGE;
+		const sckEnabled = body.settings?.stockCheckinEnabled === true ? 1 : 0;
+		const sckHour = body.settings?.stockCheckinHour ?? 8;
+		const sckWindow = body.settings?.stockCheckinWindow === 'today' ? 'today' : 'yesterday';
+		const sckTargets = body.settings?.stockCheckinTargets ? JSON.stringify(body.settings.stockCheckinTargets) : null;
 		const existingSettings = await db.execute({ sql: 'SELECT family_id FROM family_settings WHERE family_id = ?', args: [NAMESPACE_HOUSEHOLD_ID] });
 		if (existingSettings.rows.length === 0) {
-			await db.execute({ sql: 'INSERT INTO family_settings (family_id, categories, category_options, stage_categories, digest_frequency, share_anonymized_daily, feed_grouping_minutes, breast_timer_auto_stop_minutes, breast_feed_default_oz, breast_feed_default_basis, breast_feed_default_oz_left, breast_feed_default_oz_right, ocr_language) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', args: [NAMESPACE_HOUSEHOLD_ID, cats ? JSON.stringify(cats) : null, JSON.stringify(opts), stages ? JSON.stringify(stages) : null, digest, share, grouping, autoStop, estOz, estBasis, estLeft, estRight, ocrLang] });
+			await db.execute({ sql: 'INSERT INTO family_settings (family_id, categories, category_options, stage_categories, digest_frequency, share_anonymized_daily, feed_grouping_minutes, breast_timer_auto_stop_minutes, breast_feed_default_oz, breast_feed_default_basis, breast_feed_default_oz_left, breast_feed_default_oz_right, ocr_language, stock_checkin_enabled, stock_checkin_hour, stock_checkin_window, stock_checkin_targets) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', args: [NAMESPACE_HOUSEHOLD_ID, cats ? JSON.stringify(cats) : null, JSON.stringify(opts), stages ? JSON.stringify(stages) : null, digest, share, grouping, autoStop, estOz, estBasis, estLeft, estRight, ocrLang, sckEnabled, sckHour, sckWindow, sckTargets] });
 		} else {
-			await db.execute({ sql: 'UPDATE family_settings SET categories = ?, category_options = ?, stage_categories = ?, digest_frequency = ?, share_anonymized_daily = ?, feed_grouping_minutes = ?, breast_timer_auto_stop_minutes = ?, breast_feed_default_oz = ?, breast_feed_default_basis = ?, breast_feed_default_oz_left = ?, breast_feed_default_oz_right = ?, ocr_language = ? WHERE family_id = ?', args: [cats ? JSON.stringify(cats) : null, JSON.stringify(opts), stages ? JSON.stringify(stages) : null, digest, share, grouping, autoStop, estOz, estBasis, estLeft, estRight, ocrLang, NAMESPACE_HOUSEHOLD_ID] });
+			await db.execute({ sql: 'UPDATE family_settings SET categories = ?, category_options = ?, stage_categories = ?, digest_frequency = ?, share_anonymized_daily = ?, feed_grouping_minutes = ?, breast_timer_auto_stop_minutes = ?, breast_feed_default_oz = ?, breast_feed_default_basis = ?, breast_feed_default_oz_left = ?, breast_feed_default_oz_right = ?, ocr_language = ?, stock_checkin_enabled = ?, stock_checkin_hour = ?, stock_checkin_window = ?, stock_checkin_targets = ? WHERE family_id = ?', args: [cats ? JSON.stringify(cats) : null, JSON.stringify(opts), stages ? JSON.stringify(stages) : null, digest, share, grouping, autoStop, estOz, estBasis, estLeft, estRight, ocrLang, sckEnabled, sckHour, sckWindow, sckTargets, NAMESPACE_HOUSEHOLD_ID] });
 		}
 	}
 

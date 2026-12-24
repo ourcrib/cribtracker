@@ -2,6 +2,9 @@
 // consumption rules, and diaper size bands.
 import api from './client';
 import type {
+	CheckinEntry,
+	CheckinItemEntry,
+	CheckinResponse,
 	ConsumableActivity,
 	ConsumptionRule,
 	DiaperBand,
@@ -71,4 +74,13 @@ export const inventoryAPI = {
 	updateDiaperSize: (id: number, data: Partial<{ size: string; itemId?: number | null; active: boolean; weightBandMinKg?: number | null; weightBandMaxKg?: number | null }>) =>
 		api.put(`/inventory/diaper-sizes/${id}`, data),
 	retireDiaperSize: (id: number) => api.delete(`/inventory/diaper-sizes/${id}`),
+	// Daily stock check-in (#137): what is due now, and one final submit per day.
+	checkin: () => api.get<CheckinResponse>('/inventory/checkin'),
+	submitCheckin: (data: { forDate: string; entries: CheckinEntry[]; itemEntries: CheckinItemEntry[] }) =>
+		api.post<{
+			alreadyCompleted: boolean;
+			status?: 'submitted' | 'nothing_missed';
+			appliedItems?: string[];
+			message?: string;
+		}>('/inventory/checkin', data),
 };

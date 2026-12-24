@@ -19,11 +19,73 @@
 	import StockGlance from '$lib/components/logging/StockGlance.svelte';
 	import GrowthChart from '$lib/components/logging/GrowthChart.svelte';
 	import LogDrawer from '$lib/components/logging/LogDrawer.svelte';
+	import StockCheckinSheet from '$lib/components/StockCheckinSheet.svelte';
+	import StockCheckinBanner from '$lib/components/StockCheckinBanner.svelte';
+	import type { CheckinResponse } from '$lib/api/types';
+	import { isSnoozed, shouldAutoOpen, snooze } from '$lib/inventory/checkin';
+	import { anyRunningTimer, fetchCheckinAfterOutbox } from '$lib/inventory/checkinLifecycle';
 	import { reminderNoun, reminderPhrase } from '$lib/shared';
 	import { zonedOptions } from '$lib/logging/format';
 	import { Users } from 'lucide-svelte';
 
 	let sheetOpen = false;
+	let checkin: CheckinResponse | null = null;
+	let checkinOpen = false;
+	let checkinAutoOpened = false;
+	let checkinSnoozed = false;
+	let stockGlanceKey = 0;
+
+	async function loadCheckin(allowAutoOpen = true) {
+		const data = await fetchCheckinAfterOutbox();
+		applyCheckin(data, allowAutoOpen);
+	}
+
+	function applyCheckin(data: CheckinResponse | null, allowAutoOpen = true) {
+		checkin = data;
+		if (!data || !data.enabled) {
+			checkinOpen = false;
+			checkinAutoOpened = false;
+			checkinSnoozed = false;
+			return;
+		}
+		const familyId = activeFamilyId ?? '';
+		const snoozed = familyId ? isSnoozed(sessionStorage, familyId, data.forDate) : false;
+		checkinSnoozed = snoozed;
+		const memberIds = profiles.map((p) => Number(p.id)).filter((id) => Number.isFinite(id));
+		const timerRunning = anyRunningTimer(memberIds, Date.now());
+		const auto = allowAutoOpen && shouldAutoOpen({
+			enabled: data.enabled,
+			due: data.due,
+			completedToday: data.completedToday,
+			snoozed,
+			sheetOpen: sheetOpen || checkinOpen,
+			timers: timerRunning ? [{ running: true }] : [],
+			hasContent: (data.prompts?.length ?? 0) + (data.standaloneItems?.length ?? 0) > 0,
+		});
+		if (auto) {
+			checkinAutoOpened = true;
+			checkinOpen = true;
+		} else {
+			checkinAutoOpened = false;
+			if (data.completedToday || !data.due) checkinOpen = false;
+		}
+	}
+
+	function onCheckinClosed() {
+		if (activeFamilyId && checkin) {
+			snooze(sessionStorage, activeFamilyId, checkin.forDate);
+			checkinSnoozed = true;
+		}
+		checkinAutoOpened = false;
+	}
+
+	async function onCheckinSubmitted() {
+		checkinOpen = false;
+		checkinAutoOpened = false;
+		if (checkin) checkin = { ...checkin, completedToday: true };
+		stockGlanceKey += 1;
+		await loadCheckin(false);
+	}
 
 	$: if ($uiStore.accountPanelOpen) {
 		uiActions.setSection('account');
@@ -104,11 +166,16 @@
 			refreshLists(),
 			refreshSummary(),
 		]);
+		await loadCheckin();
 	}
 
 	function setActiveFamily(familyId: string) {
 		familyActions.setActiveFamily(familyId);
 		loadStarred();
+		checkin = null;
+		checkinOpen = false;
+		checkinAutoOpened = false;
+		checkinSnoozed = false;
 		loadFamilies();
 	}
 
@@ -501,6 +568,15 @@
 			</div>
 		</div>
 
+		{#if checkin && checkin.enabled && checkin.due && !checkin.completedToday && (checkinSnoozed || !checkinAutoOpened)}
+			<StockCheckinBanner
+				window={checkin.window}
+				forDate={checkin.forDate}
+				promptCount={(checkin.prompts?.length ?? 0) + (checkin.standaloneItems?.length ?? 0)}
+				on:open={() => (checkinOpen = true)}
+			/>
+		{/if}
+
 		{#if $overdueReminders.length > 0}
 			<div class="bg-danger border border-danger text-danger-text rounded-lg px-4 py-3 mb-4 flex items-start justify-between gap-3" data-testid="reminders-banner">
 				<div>
@@ -552,7 +628,9 @@
 			{/if}
 
 			<div class="mt-6">
-				<StockGlance />
+				{#key stockGlanceKey}
+					<StockGlance />
+				{/key}
 			</div>
 		</MemberActivity>
 
@@ -586,4 +664,11 @@
 	on:saved={onLogged}
 	on:error={(e) => fail(e.detail.message)}
 	on:notice={(e) => notify(e.detail.message)}
+/>
+
+<StockCheckinSheet
+	{checkin}
+	bind:open={checkinOpen}
+	on:close={onCheckinClosed}
+	on:submitted={onCheckinSubmitted}
 />
