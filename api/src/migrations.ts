@@ -1713,6 +1713,29 @@ ALTER TABLE inventory_adjustments ADD COLUMN source TEXT DEFAULT 'manual';
         ON home_care_notes(household_id, home_id, noted_at DESC, id DESC);
     `,
   },
+  {
+    version: 56,
+    name: 'stock-checkin',
+    run: (raw) => {
+      const cols = raw.pragma('table_info(family_settings)') as Array<{ name: string }>;
+      const has = (n: string) => cols.some((c) => c.name === n);
+      if (!has('stock_checkin_enabled')) raw.exec("ALTER TABLE family_settings ADD COLUMN stock_checkin_enabled INTEGER NOT NULL DEFAULT 1");
+      if (!has('stock_checkin_hour')) raw.exec("ALTER TABLE family_settings ADD COLUMN stock_checkin_hour INTEGER NOT NULL DEFAULT 8");
+      if (!has('stock_checkin_window')) raw.exec("ALTER TABLE family_settings ADD COLUMN stock_checkin_window TEXT NOT NULL DEFAULT 'yesterday'");
+      if (!has('stock_checkin_targets')) raw.exec("ALTER TABLE family_settings ADD COLUMN stock_checkin_targets TEXT");
+      raw.exec(`
+        CREATE TABLE IF NOT EXISTS inventory_catchups (
+          id           INTEGER PRIMARY KEY AUTOINCREMENT,
+          for_date     TEXT NOT NULL UNIQUE,
+          window_mode  TEXT NOT NULL,
+          status       TEXT NOT NULL,
+          summary_json TEXT,
+          created_by   TEXT,
+          created_at   TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 /**

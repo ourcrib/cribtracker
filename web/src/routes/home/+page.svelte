@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { tokenExpired, currentFamilyId } from '$lib/api/client';
-	import { userAPI, familiesAPI } from '$lib/api/family';
+	import { authAPI, userAPI, familiesAPI } from '$lib/api/family';
 	import { importsAPI } from '$lib/api/system';
 	import { assetsAPI } from '$lib/api/assets';
 	import type { DueItem } from '$lib/api/types';

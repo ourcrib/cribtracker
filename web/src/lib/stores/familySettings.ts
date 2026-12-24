@@ -33,6 +33,11 @@ export interface FamilySettings {
 	timezone?: string | null;
 	digestSendHour?: number | null;
 	appointmentSendHour?: number | null;
+	// Daily stock check-in (#137): reviews yesterday or today at this local hour.
+	stockCheckinEnabled?: boolean;
+	stockCheckinHour?: number;
+	stockCheckinWindow?: 'yesterday' | 'today';
+	stockCheckinTargets?: { activities?: string[] | null; itemIds?: number[] } | null;
 }
 
 export const familySettingsStore = writable<FamilySettings | null>(null);

@@ -709,3 +709,72 @@ export interface DailyReport {
 	to: string;
 	memberId: number | null;
 }
+
+/** A diaper pack a check-in can bill (mirrors GET /diapers/packs). */
+export interface CheckinPack {
+	id: number;
+	name: string;
+	variant: string | null;
+	quantity: number | null;
+}
+
+/** One consumption rule behind a check-in prompt, for the live preview. */
+export interface CheckinAffectedRule {
+	itemId: number;
+	itemName: string;
+	variant: string | null;
+	category: string;
+	quantity: number;
+	unit: string;
+	unitsPerUse: number;
+	amountPerUse: number;
+	consumeCarry: number;
+}
+
+export interface CheckinPrompt {
+	/** Member id for the prompt, or null for a household-level prompt. */
+	subjectId: number | null;
+	subjectName: string;
+	/** The record-table subject id the API counts/emits against, when provided. */
+	subject_id?: number | null;
+	category: string;
+	categoryLabel?: string;
+	attrs?: Record<string, string> | null;
+	loggedCount: number;
+	sevenDayAvg: number;
+	packs: CheckinPack[];
+	defaultItemId: number | null;
+	affectedRules: CheckinAffectedRule[];
+}
+
+export interface CheckinStandaloneItem {
+	itemId: number;
+	name: string;
+	variant: string | null;
+	unit: string;
+	quantity: number;
+}
+
+export interface CheckinEntry {
+	subjectId?: number | null;
+	category: string;
+	attrs?: Record<string, string> | null;
+	missedCount: number;
+	billedItemId?: number | null;
+}
+
+export interface CheckinItemEntry {
+	itemId: number;
+	usedQuantity: number;
+}
+
+export interface CheckinResponse {
+	enabled: boolean;
+	due: boolean;
+	completedToday: boolean;
+	forDate: string;
+	window: 'yesterday' | 'today';
+	checkInHour: number;
+	prompts: CheckinPrompt[];
+	standaloneItems: CheckinStandaloneItem[];
+}

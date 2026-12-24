@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { browser } from '$app/environment';
 	import { tokenExpired } from '$lib/api/client';
 	import { authAPI, userAPI, familiesAPI } from '$lib/api/family';
@@ -278,6 +278,8 @@
 			const params = new URLSearchParams(window.location.search);
 			const verifyParam = params.get('verify');
 			const resetParam = params.get('reset');
+			const tabParam = params.get('tab');
+			const validTabs = ['profile', 'family', 'agents', 'import', 'members', 'backup', 'admin'];
 			if (verifyParam) {
 				try {
 					const res = await authAPI.verifyEmail(verifyParam);
@@ -298,6 +300,16 @@
 			if (!isAuthenticated) familyActions.reset();
 			if (isAuthenticated) {
 				await Promise.all([loadFamilies(), refreshUserProfile()]);
+				if (tabParam && validTabs.includes(tabParam)) {
+					settingsTab = tabParam as typeof settingsTab;
+				}
+				if (window.location.hash === '#daily-stock-checkin') {
+					await tick();
+					document.getElementById('daily-stock-checkin')?.scrollIntoView({
+						behavior: 'smooth',
+						block: 'start',
+					});
+				}
 			}
 		}
 	});

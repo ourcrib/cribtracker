@@ -43,7 +43,7 @@ export async function flushOutbox(senders: Record<OutboxKind, (payload: any) => 
 }
 
 /** The one sender map: every page replays feeding and sleep records. */
-const SENDERS: Record<OutboxKind, (payload: any) => Promise<unknown>> = {
+export const SENDERS: Record<OutboxKind, (payload: any) => Promise<unknown>> = {
 	feeding: (payload) => feedingAPI.create(payload),
 	sleep: (payload) => sleepAPI.create(payload),
 };

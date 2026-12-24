@@ -1,6 +1,9 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { notify, fail } from '$lib/stores/feedback';
 	import { familiesAPI } from '$lib/api/family';
+	import { inventoryAPI } from '$lib/api/inventory';
+	import type { ConsumableActivity, InventoryItem } from '$lib/api/types';
 	import { applyTimezone } from '$lib/stores/timezoneStore';
 	import { detectTimeZone, listTimeZones, zonedOptions } from '$lib/logging/format';
 	import { BREAST_TIMER_DEFAULT_AUTO_STOP_MINUTES } from '$lib/logging/timers';
@@ -490,6 +493,154 @@
 		const next = currentCategoryOptions(category, key).filter((o) => o !== opt);
 		saveCategoryOptions(setCategoryOptions(category, key, next));
 	}
+
+	// ── Daily stock check-in (#137) ───────────────────────────────────────
+	//
+	// The activity list is derived from active whole-use rules; standalone
+	// items come from the active inventory list. Both load lazily so this tab
+	// stays usable even if inventory is empty or the fetch fails.
+	let checkinCatalogItems: InventoryItem[] = [];
+	let checkinCatalogActivities: ConsumableActivity[] = [];
+	let checkinCatalogLoaded = false;
+
+	onMount(async () => {
+		try {
+			const [listRes, actRes] = await Promise.all([
+				inventoryAPI.list(),
+				inventoryAPI.activities(),
+			]);
+			checkinCatalogItems = (listRes.data.items ?? []).filter((i: InventoryItem) => i.active !== false);
+			checkinCatalogActivities = actRes.data.activities ?? [];
+		} catch {
+			checkinCatalogItems = [];
+			checkinCatalogActivities = [];
+		} finally {
+			checkinCatalogLoaded = true;
+		}
+	});
+
+	$: checkinWholeUseCategories = Array.from(new Set(
+		checkinCatalogItems
+			.filter((item) => item.consumptionRule && !item.consumptionRule.amountAttr)
+			.map((item) => item.consumptionRule!.sourceCategory),
+	));
+	$: checkinActivityOptions = checkinWholeUseCategories
+		.map((id) => ({ id, label: checkinCatalogActivities.find((a) => a.id === id)?.label ?? id }))
+		.sort((a, b) => a.label.localeCompare(b.label));
+
+	function currentStockCheckinTargets(): { activities: string[] | null; itemIds: number[] } {
+		const t = $familySettingsStore?.stockCheckinTargets;
+		return {
+			activities: t?.activities ?? null,
+			itemIds: Array.isArray(t?.itemIds) ? t!.itemIds : [],
+		};
+	}
+
+	/** "8:00 AM" — the hour select reads as a clock time, not a bare number. */
+	function stockCheckinHourLabel(h: number): string {
+		const suffix = h < 12 ? 'AM' : 'PM';
+		const hour12 = h % 12 === 0 ? 12 : h % 12;
+		return `${hour12}:00 ${suffix}`;
+	}
+
+	async function toggleStockCheckin() {
+		if (!activeFamilyId || !$familySettingsStore) return;
+		savingFamilySettings = true;
+		const next = $familySettingsStore.stockCheckinEnabled === false;
+		try {
+			const res = await familiesAPI.updateSettings(activeFamilyId, { stockCheckinEnabled: next });
+			familySettingsStore.update((s) => s && {
+				...s,
+				...res.data.settings,
+				defaultCategoryOptions: s.defaultCategoryOptions,
+				defaultStageCategories: s.defaultStageCategories,
+			});
+			notify(next ? 'Daily stock check-in enabled.' : 'Daily stock check-in turned off.');
+		} catch (err: any) {
+			fail(err.response?.data?.error || 'Could not update the daily stock check-in.');
+		} finally {
+			savingFamilySettings = false;
+		}
+	}
+
+	function onStockCheckinWindowChange(e: Event) {
+		const value = (e.currentTarget as HTMLSelectElement).value === 'today' ? 'today' : 'yesterday';
+		void setStockCheckinWindow(value);
+	}
+
+	async function setStockCheckinWindow(next: 'yesterday' | 'today') {
+		if (!activeFamilyId) return;
+		savingFamilySettings = true;
+		try {
+			const res = await familiesAPI.updateSettings(activeFamilyId, { stockCheckinWindow: next });
+			const saved = (res.data.settings?.stockCheckinWindow as 'yesterday' | 'today' | undefined) ?? next;
+			familySettingsStore.update((s) => (s ? { ...s, stockCheckinWindow: saved } : s));
+			notify('Daily check-in window updated.');
+		} catch (err: any) {
+			fail(err.response?.data?.error || 'Could not update the check-in window.');
+		} finally {
+			savingFamilySettings = false;
+		}
+	}
+
+	function onStockCheckinHourChange(e: Event) {
+		const value = parseInt((e.currentTarget as HTMLSelectElement).value, 10);
+		if (Number.isFinite(value)) void setStockCheckinHour(value);
+	}
+
+	async function setStockCheckinHour(next: number) {
+		if (!activeFamilyId) return;
+		savingFamilySettings = true;
+		try {
+			const res = await familiesAPI.updateSettings(activeFamilyId, { stockCheckinHour: next });
+			const saved = Number(res.data.settings?.stockCheckinHour ?? next);
+			familySettingsStore.update((s) => (s ? { ...s, stockCheckinHour: saved } : s));
+			notify(`Daily check-in will be due from ${stockCheckinHourLabel(saved)}.`);
+		} catch (err: any) {
+			fail(err.response?.data?.error || 'Could not update the check-in time.');
+		} finally {
+			savingFamilySettings = false;
+		}
+	}
+
+	async function saveStockCheckinTargets(next: { activities: string[] | null; itemIds: number[] }) {
+		if (!activeFamilyId) return;
+		savingFamilySettings = true;
+		try {
+			const res = await familiesAPI.updateSettings(activeFamilyId, { stockCheckinTargets: next });
+			const saved = res.data.settings?.stockCheckinTargets ?? next;
+			familySettingsStore.update((s) => (s ? { ...s, stockCheckinTargets: saved } : s));
+			notify('Daily check-in items updated.');
+		} catch (err: any) {
+			fail(err.response?.data?.error || 'Could not update the daily check-in items.');
+		} finally {
+			savingFamilySettings = false;
+		}
+	}
+
+	function toggleStockCheckinActivity(catId: string) {
+		const target = currentStockCheckinTargets();
+		const allIds = checkinActivityOptions.map((o) => o.id);
+		const selected = target.activities === null
+			? [...allIds]
+			: allIds.filter((id) => target.activities!.includes(id));
+		const nextSel = selected.includes(catId)
+			? selected.filter((id) => id !== catId)
+			: [...selected, catId];
+		const allSelected = allIds.length > 0 && allIds.every((id) => nextSel.includes(id));
+		void saveStockCheckinTargets({
+			activities: allSelected ? null : nextSel,
+			itemIds: target.itemIds,
+		});
+	}
+
+	function toggleStockCheckinItem(itemId: number) {
+		const target = currentStockCheckinTargets();
+		const itemIds = target.itemIds.includes(itemId)
+			? target.itemIds.filter((id) => id !== itemId)
+			: [...target.itemIds, itemId];
+		void saveStockCheckinTargets({ activities: target.activities, itemIds });
+	}
 </script>
 
 <div class="bg-surface rounded-lg shadow-card p-4 md:p-6 border border-line-soft">
@@ -694,6 +845,110 @@
 				</div>
 				<p class="text-xs text-ink-soft mt-2">{estimateSummaryText}</p>
 			</div>
+		</div>
+	{/if}
+	{#if $familySettingsStore}
+		<div id="daily-stock-checkin" class="border-t border-line-soft pt-4 scroll-mt-20">
+			<h4 class="font-display font-semibold text-sm mb-1">Daily stock check-in</h4>
+			<p class="text-sm text-ink-soft mb-3">
+				A once-a-day prompt to count stock used without a logged event. Missed changes still bill
+				stock through the rules you already set up, and optional standalone items let you count
+				extra use with no event attached. On by default whenever you have stock linked to logged activities.
+			</p>
+			<ToggleSwitch
+				checked={$familySettingsStore.stockCheckinEnabled !== false}
+				disabled={savingFamilySettings}
+				label="Enable daily stock check-in"
+				description="Opens once a day after the chosen hour, on /family and /inventory."
+				onToggle={toggleStockCheckin}
+			/>
+			{#if $familySettingsStore.stockCheckinEnabled !== false}
+				<div class="mt-4 grid gap-4 sm:grid-cols-2">
+					<div>
+						<label for="stock-checkin-window" class="block text-sm font-medium text-ink-soft mb-1">Review</label>
+						<select
+							id="stock-checkin-window"
+							value={$familySettingsStore.stockCheckinWindow ?? 'yesterday'}
+							on:change={onStockCheckinWindowChange}
+							disabled={savingFamilySettings}
+							class="w-full px-3 py-2 border border-line rounded-md disabled:opacity-50"
+						>
+							<option value="yesterday">Yesterday (morning check-in)</option>
+							<option value="today">Today (evening wrap-up)</option>
+						</select>
+					</div>
+					<div>
+						<label for="stock-checkin-hour" class="block text-sm font-medium text-ink-soft mb-1">Due from</label>
+						<select
+							id="stock-checkin-hour"
+							value={$familySettingsStore.stockCheckinHour ?? 8}
+							on:change={onStockCheckinHourChange}
+							disabled={savingFamilySettings}
+							class="w-full px-3 py-2 border border-line rounded-md disabled:opacity-50"
+						>
+							{#each SEND_HOURS as h}
+								<option value={h}>{stockCheckinHourLabel(h)}{#if h === 0} (midnight){/if}</option>
+							{/each}
+						</select>
+						<p class="text-xs text-ink-soft mt-1">
+							Local time in {$familySettingsStore.timezone || 'UTC'}. {timezoneAdvice($familySettingsStore.timezone)}
+						</p>
+					</div>
+				</div>
+				<div class="mt-4">
+					<p class="text-sm font-medium text-ink-soft mb-1">Activities to check in</p>
+					<p class="text-xs text-ink-soft mb-2">
+						Every whole-use activity with an active stock rule is included unless you narrow it here.
+					</p>
+					{#if !checkinCatalogLoaded}
+						<p class="text-xs text-ink-soft">Loading activities…</p>
+					{:else if checkinActivityOptions.length === 0}
+						<p class="text-xs text-ink-soft">No active inventory item has a whole-use activity rule yet.</p>
+					{:else}
+						<div class="flex flex-col gap-1">
+							{#each checkinActivityOptions as opt (opt.id)}
+								<label class="flex items-center gap-2 text-sm text-ink min-h-[36px]">
+									<input
+										type="checkbox"
+										checked={$familySettingsStore.stockCheckinTargets?.activities == null || $familySettingsStore.stockCheckinTargets.activities.includes(opt.id)}
+										disabled={savingFamilySettings}
+										on:change={() => toggleStockCheckinActivity(opt.id)}
+										class="w-4 h-4 accent-[var(--color-primary)]"
+									/>
+									{opt.label}
+								</label>
+							{/each}
+						</div>
+					{/if}
+				</div>
+				<div class="mt-4">
+					<p class="text-sm font-medium text-ink-soft mb-1">Standalone items to check in</p>
+					<p class="text-xs text-ink-soft mb-2">
+						Optionally offer these active items for extra use that had no logged event.
+					</p>
+					{#if !checkinCatalogLoaded}
+						<p class="text-xs text-ink-soft">Loading items…</p>
+					{:else if checkinCatalogItems.length === 0}
+						<p class="text-xs text-ink-soft">No active inventory items yet.</p>
+					{:else}
+						<div class="flex flex-col gap-1">
+							{#each checkinCatalogItems as item (item.id)}
+								<label class="flex items-center gap-2 text-sm text-ink min-h-[36px]">
+									<input
+										type="checkbox"
+										checked={($familySettingsStore.stockCheckinTargets?.itemIds ?? []).includes(item.id)}
+										disabled={savingFamilySettings}
+										on:change={() => toggleStockCheckinItem(item.id)}
+										class="w-4 h-4 accent-[var(--color-primary)]"
+									/>
+									<span>{item.name}{#if item.variant}<span class="text-ink-soft"> · {item.variant}</span>{/if}</span>
+									<span class="text-xs text-ink-soft">({item.quantity} {item.unit})</span>
+								</label>
+							{/each}
+						</div>
+					{/if}
+				</div>
+			{/if}
 		</div>
 	{/if}
 	{#if $familySettingsStore}
