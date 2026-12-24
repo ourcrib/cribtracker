@@ -3,7 +3,6 @@
 
 	export let window: 'yesterday' | 'today' = 'yesterday';
 	export let forDate = '';
-	export let promptCount = 0;
 
 	const dispatch = createEventDispatcher<{ open: void }>();
 </script>
@@ -13,13 +12,11 @@
 	data-testid="stock-checkin-banner"
 >
 	<div class="min-w-0">
-		<p class="font-display font-semibold text-ink">Daily stock check-in</p>
+		<p class="font-display font-semibold text-ink">
+			Did any items get missed {window === 'today' ? 'today' : 'yesterday'}?
+		</p>
 		<p class="text-sm text-ink-soft">
-			{#if promptCount > 0}
-				Review {window === 'today' ? "today's" : "yesterday's"} stock use for {forDate}.
-			{:else}
-				Mark the daily stock check-in complete{forDate ? ` for ${forDate}` : ''}.
-			{/if}
+			Quick stock check-in{forDate ? ` for ${forDate}` : ''} — add anything that went unlogged.
 		</p>
 	</div>
 	<div class="flex items-center gap-2 shrink-0">

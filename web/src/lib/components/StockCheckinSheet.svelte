@@ -142,18 +142,21 @@
 <LogSheet bind:open title="Daily stock check-in">
 	{#if checkin}
 		<div class="space-y-4">
-			<p class="text-sm text-ink-soft">
-				{#if checkin.window === 'today'}
-					Reviewing today ({checkin.forDate}).
-				{:else}
-					Reviewing yesterday ({checkin.forDate}).
-				{/if}
-				Count only what was not already logged.
-			</p>
+			<div>
+				<p class="text-base font-medium text-ink">
+					Did any of these items get missed {windowWord}?
+				</p>
+				<p class="text-xs text-ink-soft mt-0.5">
+					Add any unlogged extras for {checkin.forDate} so your stock counts stay accurate.
+				</p>
+			</div>
 
 			{#each checkin.prompts ?? [] as prompt (promptKey(prompt))}
-				{@const selection = selectionFor(prompt)}
 				{@const key = promptKey(prompt)}
+				{@const selection = promptSelections[key] ?? {
+					missedCount: 0,
+					billedItemId: prompt.category === 'diapers' ? billedItemFor(prompt) : null,
+				}}
 				<div class="bg-surface2 rounded-xl border border-line-soft p-4" data-testid="checkin-prompt-{key}">
 					<p class="font-display font-semibold text-ink">
 						{prompt.subjectName} · {prompt.categoryLabel || prompt.category}

@@ -141,7 +141,6 @@
 		<StockCheckinBanner
 			window={checkin.window}
 			forDate={checkin.forDate}
-			promptCount={(checkin.prompts?.length ?? 0) + (checkin.standaloneItems?.length ?? 0)}
 			on:open={() => (checkinOpen = true)}
 		/>
 	{/if}
