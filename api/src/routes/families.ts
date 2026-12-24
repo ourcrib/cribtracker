@@ -187,7 +187,7 @@ function settingsShape(row: any) {
 		// what the UI shows and what the scheduler reads.
 		digestSendHour: row?.digest_send_hour == null ? null : Number(row.digest_send_hour),
 		appointmentSendHour: row?.appointment_send_hour == null ? null : Number(row.appointment_send_hour),
-		stockCheckinEnabled: Number(row?.stock_checkin_enabled ?? 0) === 1,
+		stockCheckinEnabled: Number(row?.stock_checkin_enabled ?? 1) === 1,
 		stockCheckinHour: Number(row?.stock_checkin_hour ?? 8),
 		stockCheckinWindow: (row?.stock_checkin_window ?? 'yesterday') === 'today' ? 'today' : 'yesterday',
 		stockCheckinTargets: parseJson<{ activities?: string[] | null; itemIds?: number[] } | null>(row?.stock_checkin_targets, null),
@@ -1194,7 +1194,7 @@ async function handleUpdateSettings(c: Context<AuthEnv>) {
 			// settings row silently drops whichever ones are missing — which is how
 			// the digest frequency failed to persist.
 			sql: 'INSERT INTO family_settings (family_id, categories, category_options, stage_categories, digest_frequency, share_anonymized_daily, appointment_notifications, feed_grouping_minutes, breast_timer_auto_stop_minutes, breast_feed_default_oz, breast_feed_default_basis, breast_feed_default_oz_left, breast_feed_default_oz_right, ocr_language, timezone, digest_send_hour, appointment_send_hour, stock_checkin_enabled, stock_checkin_hour, stock_checkin_window, stock_checkin_targets) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-			args: [NAMESPACE_HOUSEHOLD_ID, categories ? JSON.stringify(categories) : null, categoryOptions ? JSON.stringify(categoryOptions) : JSON.stringify({}), stageCategories ? JSON.stringify(stageCategories) : null, digestFrequency ?? null, shareAnonymizedDaily ? 1 : 0, appointmentNotifications ? 1 : 0, feedGroupingMinutes ?? DEFAULT_FEED_GROUPING_MINUTES, breastTimerAutoStopMinutes ?? DEFAULT_BREAST_TIMER_AUTO_STOP_MINUTES, breastFeedDefaultOz ?? null, breastFeedDefaultBasis ?? null, breastFeedDefaultOzLeft ?? null, breastFeedDefaultOzRight ?? null, ocrLanguage ?? DEFAULT_OCR_LANGUAGE, timezone ?? null, digestSendHour ?? null, appointmentSendHour ?? null, stockCheckinEnabled ? 1 : 0, stockCheckinHour ?? 8, stockCheckinWindow ?? 'yesterday', stockCheckinTargets != null ? JSON.stringify(stockCheckinTargets) : null],
+			args: [NAMESPACE_HOUSEHOLD_ID, categories ? JSON.stringify(categories) : null, categoryOptions ? JSON.stringify(categoryOptions) : JSON.stringify({}), stageCategories ? JSON.stringify(stageCategories) : null, digestFrequency ?? null, shareAnonymizedDaily ? 1 : 0, appointmentNotifications ? 1 : 0, feedGroupingMinutes ?? DEFAULT_FEED_GROUPING_MINUTES, breastTimerAutoStopMinutes ?? DEFAULT_BREAST_TIMER_AUTO_STOP_MINUTES, breastFeedDefaultOz ?? null, breastFeedDefaultBasis ?? null, breastFeedDefaultOzLeft ?? null, breastFeedDefaultOzRight ?? null, ocrLanguage ?? DEFAULT_OCR_LANGUAGE, timezone ?? null, digestSendHour ?? null, appointmentSendHour ?? null, stockCheckinEnabled === false ? 0 : 1, stockCheckinHour ?? 8, stockCheckinWindow ?? 'yesterday', stockCheckinTargets != null ? JSON.stringify(stockCheckinTargets) : null],
 		});
 	} else {
 		const cur = settingsShape(existing.rows[0]);
@@ -1332,7 +1332,7 @@ async function handleExportFamily(c: Context<AuthEnv>) {
 		breastFeedDefaultOzRight: familySettingsRow.breast_feed_default_oz_right == null ? null : Number(familySettingsRow.breast_feed_default_oz_right),
 		// The default document language travels with the backup (issue #99).
 		ocrLanguage: isSupportedOcrLanguage(familySettingsRow.ocr_language) ? String(familySettingsRow.ocr_language) : DEFAULT_OCR_LANGUAGE,
-		stockCheckinEnabled: Number(familySettingsRow.stock_checkin_enabled ?? 0) === 1,
+		stockCheckinEnabled: Number(familySettingsRow.stock_checkin_enabled ?? 1) === 1,
 		stockCheckinHour: Number(familySettingsRow.stock_checkin_hour ?? 8),
 		stockCheckinWindow: (familySettingsRow.stock_checkin_window ?? 'yesterday') === 'today' ? 'today' : 'yesterday',
 		stockCheckinTargets: parseJson<{ activities?: string[] | null; itemIds?: number[] } | null>(familySettingsRow.stock_checkin_targets, null),
@@ -1486,7 +1486,7 @@ await db.execute({ sql: `INSERT INTO feedings (subject_id, start_time, end_time,
 		// a restored family keeps it; a backup without the key restores English
 		// (issue #99).
 		const ocrLang = isSupportedOcrLanguage(body.settings.ocrLanguage) ? body.settings.ocrLanguage : DEFAULT_OCR_LANGUAGE;
-		const sckEnabled = body.settings?.stockCheckinEnabled === true ? 1 : 0;
+		const sckEnabled = body.settings?.stockCheckinEnabled === undefined ? 1 : body.settings.stockCheckinEnabled === true ? 1 : 0;
 		const sckHour = body.settings?.stockCheckinHour ?? 8;
 		const sckWindow = body.settings?.stockCheckinWindow === 'today' ? 'today' : 'yesterday';
 		const sckTargets = body.settings?.stockCheckinTargets ? JSON.stringify(body.settings.stockCheckinTargets) : null;

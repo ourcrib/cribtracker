@@ -276,6 +276,16 @@
 			>
 				{saving ? 'Saving…' : allZero ? 'Nothing missed' : 'Save estimate'}
 			</button>
+
+			<a
+				href="/settings?tab=family#daily-stock-checkin"
+				data-testid="checkin-settings-link"
+				on:click={() => {
+					suppressClose = true;
+					open = false;
+				}}
+				class="flex items-center justify-center w-full h-9 rounded-md bg-surface2 text-ink-soft text-sm font-semibold"
+			>Edit check-in settings →</a>
 		</div>
 	{:else}
 		<p class="text-sm text-ink-soft">No check-in information available.</p>

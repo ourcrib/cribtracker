@@ -546,7 +546,7 @@
 	async function toggleStockCheckin() {
 		if (!activeFamilyId || !$familySettingsStore) return;
 		savingFamilySettings = true;
-		const next = !$familySettingsStore.stockCheckinEnabled;
+		const next = $familySettingsStore.stockCheckinEnabled === false;
 		try {
 			const res = await familiesAPI.updateSettings(activeFamilyId, { stockCheckinEnabled: next });
 			familySettingsStore.update((s) => s && {
@@ -848,21 +848,21 @@
 		</div>
 	{/if}
 	{#if $familySettingsStore}
-		<div class="border-t border-line-soft pt-4">
+		<div id="daily-stock-checkin" class="border-t border-line-soft pt-4 scroll-mt-20">
 			<h4 class="font-display font-semibold text-sm mb-1">Daily stock check-in</h4>
 			<p class="text-sm text-ink-soft mb-3">
 				A once-a-day prompt to count stock used without a logged event. Missed changes still bill
 				stock through the rules you already set up, and optional standalone items let you count
-				extra use with no event attached. Off by default.
+				extra use with no event attached. On by default whenever you have stock linked to logged activities.
 			</p>
 			<ToggleSwitch
-				checked={$familySettingsStore.stockCheckinEnabled === true}
+				checked={$familySettingsStore.stockCheckinEnabled !== false}
 				disabled={savingFamilySettings}
 				label="Enable daily stock check-in"
 				description="Opens once a day after the chosen hour, on /family and /inventory."
 				onToggle={toggleStockCheckin}
 			/>
-			{#if $familySettingsStore.stockCheckinEnabled}
+			{#if $familySettingsStore.stockCheckinEnabled !== false}
 				<div class="mt-4 grid gap-4 sm:grid-cols-2">
 					<div>
 						<label for="stock-checkin-window" class="block text-sm font-medium text-ink-soft mb-1">Review</label>

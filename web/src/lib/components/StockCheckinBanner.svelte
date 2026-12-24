@@ -22,10 +22,16 @@
 			{/if}
 		</p>
 	</div>
-	<button
-		type="button"
-		on:click={() => dispatch('open')}
-		data-testid="stock-checkin-open"
-		class="h-9 px-4 rounded-md bg-primary text-on-primary text-sm font-semibold shrink-0"
-	>Check in</button>
+	<div class="flex items-center gap-2 shrink-0">
+		<a
+			href="/settings?tab=family#daily-stock-checkin"
+			class="h-9 px-4 rounded-md bg-surface2 text-ink-soft text-sm font-semibold inline-flex items-center"
+		>Settings</a>
+		<button
+			type="button"
+			on:click={() => dispatch('open')}
+			data-testid="stock-checkin-open"
+			class="h-9 px-4 rounded-md bg-primary text-on-primary text-sm font-semibold shrink-0"
+		>Check in</button>
+	</div>
 </div>

@@ -390,7 +390,7 @@
 			});
 			showAdd = false;
 			notice = 'Item added.';
-			showCheckinHint = eventLinked && $familySettingsStore?.stockCheckinEnabled !== true;
+			showCheckinHint = eventLinked && $familySettingsStore?.stockCheckinEnabled === false;
 			await load();
 			dispatch('refresh');
 		} catch (e: any) {
@@ -594,10 +594,10 @@
 
 	{#if error}<p class="text-danger-text text-sm mb-2">{error}</p>{/if}
 	{#if notice}<p class="text-xs text-ink-soft mb-2">{notice}</p>{/if}
-	{#if showCheckinHint && $familySettingsStore?.stockCheckinEnabled !== true}
+	{#if showCheckinHint && $familySettingsStore?.stockCheckinEnabled === false}
 		<p class="text-xs text-ink-soft mb-2" data-testid="stock-checkin-hint">
 			Forget to log sometimes?
-			<a href="/settings" class="text-link underline">Turn on a daily stock check-in in Settings →</a>
+			<a href="/settings?tab=family#daily-stock-checkin" class="text-link underline">Turn on a daily stock check-in in Settings →</a>
 		</p>
 	{/if}
 

@@ -73,10 +73,10 @@ describe('inventory: daily stock check-in', () => {
 		memberId = member.body.member.id;
 	});
 
-	it('defaults the check-in off and round-trips all four settings through settings and backup', async () => {
+	it('defaults the check-in on and round-trips all four settings through settings and backup', async () => {
 		const initial = await call('GET', token, `/api/v1/families/${familyId}/settings`);
 		expect(initial.status).toBe(200);
-		expect(initial.body.settings.stockCheckinEnabled).toBe(false);
+		expect(initial.body.settings.stockCheckinEnabled).toBe(true);
 		expect(initial.body.settings.stockCheckinHour).toBe(8);
 		expect(initial.body.settings.stockCheckinWindow).toBe('yesterday');
 		expect(initial.body.settings.stockCheckinTargets).toBeNull();
@@ -118,7 +118,7 @@ describe('inventory: daily stock check-in', () => {
 		expect(after.body.settings.stockCheckinTargets).toEqual(restoredTargets);
 	});
 
-	it('reports disabled by default, then respects stock_checkin_hour and the family timezone', async () => {
+	it('reports disabled when explicitly turned off, then respects stock_checkin_hour and the family timezone', async () => {
 		// A fresh check-in query while disabled answers with the safe defaults.
 		await settings({ stockCheckinEnabled: false });
 		const off = await call('GET', token, '/api/v1/inventory/checkin');

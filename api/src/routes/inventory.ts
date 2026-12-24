@@ -1149,7 +1149,7 @@ inventoryRoutes.get('/checkin', async (c) => {
 	});
 	const row = settingsRes.rows[0] as any | undefined;
 
-	if (Number(row?.stock_checkin_enabled ?? 0) !== 1) {
+	if (Number(row?.stock_checkin_enabled ?? 1) !== 1) {
 		return c.json({
 			enabled: false,
 			due: false,

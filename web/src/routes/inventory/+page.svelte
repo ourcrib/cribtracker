@@ -156,7 +156,7 @@
 		<div class="flex items-center gap-3">
 			<a href="/reports" class="text-sm font-semibold text-link hover:underline">Usage reports &rarr;</a>
 			<a href="/notifications" class="text-sm font-semibold text-link hover:underline">Notification rules &rarr;</a>
-			<a href="/settings" class="text-sm font-semibold text-link hover:underline">Daily stock check-in &rarr;</a>
+			<a href="/settings?tab=family#daily-stock-checkin" class="text-sm font-semibold text-link hover:underline">Daily stock check-in &rarr;</a>
 		</div>
 	</div>
 

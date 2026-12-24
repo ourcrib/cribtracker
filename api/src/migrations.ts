@@ -1719,7 +1719,7 @@ ALTER TABLE inventory_adjustments ADD COLUMN source TEXT DEFAULT 'manual';
     run: (raw) => {
       const cols = raw.pragma('table_info(family_settings)') as Array<{ name: string }>;
       const has = (n: string) => cols.some((c) => c.name === n);
-      if (!has('stock_checkin_enabled')) raw.exec("ALTER TABLE family_settings ADD COLUMN stock_checkin_enabled INTEGER NOT NULL DEFAULT 0");
+      if (!has('stock_checkin_enabled')) raw.exec("ALTER TABLE family_settings ADD COLUMN stock_checkin_enabled INTEGER NOT NULL DEFAULT 1");
       if (!has('stock_checkin_hour')) raw.exec("ALTER TABLE family_settings ADD COLUMN stock_checkin_hour INTEGER NOT NULL DEFAULT 8");
       if (!has('stock_checkin_window')) raw.exec("ALTER TABLE family_settings ADD COLUMN stock_checkin_window TEXT NOT NULL DEFAULT 'yesterday'");
       if (!has('stock_checkin_targets')) raw.exec("ALTER TABLE family_settings ADD COLUMN stock_checkin_targets TEXT");
