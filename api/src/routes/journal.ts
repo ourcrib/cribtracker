@@ -21,7 +21,7 @@ const journalSheet: CategorySheet = {
   // A future-dated entry sorts by when it happened, not when it was typed.
   orderExpr: 'COALESCE(entry_date, created_at)',
   selectColumns: ['id', 'subject_id', 'title', 'body', 'entry_date', 'created_at', 'created_by'],
-  handlers: ['list', 'create', 'update', 'delete'],
+  handlers: ['list', 'get', 'create', 'update', 'delete'],
   createSchema,
   updateSchema,
   columns: {

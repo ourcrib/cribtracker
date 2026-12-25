@@ -36,10 +36,10 @@
 	let options: LoggingOptions = { get: () => [] };
 	let categories: string[] = [];
 	/** Attached after the record is created, because it needs the record's id. */
-	let file: File | null = null;
+	let files: File[] = [];
 
-	function pickFile(e: Event) {
-		file = (e.currentTarget as HTMLInputElement).files?.[0] ?? null;
+	function pickFiles(e: Event) {
+		files = Array.from((e.currentTarget as HTMLInputElement).files ?? []);
 	}
 	let name = '';
 	let when = toLocalInput();
@@ -82,16 +82,21 @@
 			// follows the create. A failed upload must not lose the record, so it is
 			// reported but not thrown. Attachments name the events table now;
 			// the server still accepts the old word for one release.
-			let attachNote = '';
+			let failed = 0;
 			const id = created?.data?.milestone?.id;
-			if (file && id) {
-				try {
-					await attachmentsAPI.upload('event', id, file);
-				} catch {
-					attachNote = ' The record was saved, but the file did not upload.';
+			if (files.length && id) {
+				for (const file of files) {
+					try {
+						await attachmentsAPI.upload('event', id, file);
+					} catch {
+						failed += 1;
+					}
 				}
 			}
-			name = ''; category = ''; notes = ''; file = null;
+			const attachNote = failed
+				? ` The record was saved, but ${failed} of ${files.length} attachment${files.length === 1 ? '' : 's'} did not upload.`
+				: '';
+			name = ''; category = ''; notes = ''; files = [];
 			dispatch('saved', { message: copy.done + attachNote });
 		} catch (err: any) {
 			dispatch('error', { message: apiError(err, 'Failed to record entry.') });
@@ -131,9 +136,14 @@
 		<input
 			id="milestone-file"
 			type="file"
-			on:change={pickFile}
+			multiple
+			accept="image/*,application/pdf,.doc,.docx,.txt,.csv"
+			on:change={pickFiles}
 			class="w-full text-sm text-ink-soft file:mr-3 file:py-2 file:px-3 file:rounded-md file:border-0 file:bg-surface2 file:text-ink file:font-semibold"
 		/>
+		{#if files.length}
+			<p class="text-xs text-ink-soft mt-1">{files.length} file{files.length === 1 ? '' : 's'} selected.</p>
+		{/if}
 		<p class="text-xs text-ink-soft mt-1">A report, a scan, a photo. Stored encrypted with the rest of this family's data.</p>
 	</div>
 	<button type="submit" disabled={busy} class="w-full bg-primary text-on-primary py-3 px-4 rounded-md hover:bg-primary disabled:opacity-50 text-lg font-display font-semibold">{busy ? 'Saving…' : copy.save}</button>

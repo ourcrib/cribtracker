@@ -4,10 +4,13 @@
 		feedingAPI, diaperAPI, sleepAPI, growthAPI, milestoneAPI,
 		vaccinationAPI, moodAPI, journalAPI, vitalsAPI,
 	} from '$lib/api/records';
+	import { attachmentsAPI } from '$lib/api/attachments';
+	import type { AttachmentMeta } from '$lib/api/types';
 	import { DEFAULT_CATEGORY_OPTIONS, milestoneCategory, milestoneCategoryKey, isMilestoneKind } from '$lib/shared';
 	import { convertLength, convertWeight, round1, type GrowthUnitSystem } from '$lib/growth/units';
 	import { buildManualBreastFeed } from '$lib/breast';
 	import { localInputToIso, toLocalInput as sharedToLocalInput } from '$lib/logging/format';
+	import AttachmentGallery from '$lib/components/logging/AttachmentGallery.svelte';
 
 	// Shared edit dialog for every tracking record. `kind` is one of:
 	// feeding | pumping | diaper | sleep | growth | milestone | vaccine | mood | journal | vital
@@ -19,6 +22,52 @@
 
 	let error = '';
 	let saving = false;
+
+	// The attachment ref_type each record kind is stored under, so the edit
+	// dialog can show (and add/remove) files on any past entry (issue #141).
+	function refTypeOfKind(k: string): string {
+		switch (k) {
+			case 'feeding':
+			case 'pumping': return 'feeding';
+			case 'diaper': return 'diaper';
+			case 'sleep': return 'sleep';
+			case 'growth': return 'growth';
+			case 'milestone': return 'event';
+			case 'vaccine': return 'vaccination';
+			case 'vital': return 'vital';
+			case 'mood': return 'mood';
+			case 'journal': return 'journal';
+			default: return '';
+		}
+	}
+
+	// Attachments on the record being edited. Fetched on open and re-fetched by
+	// the gallery's `change` after an add/remove, so the list stays live even
+	// when the dialog is closed without touching a text field.
+	let editAttachments: AttachmentMeta[] = [];
+	let attachmentsBusy = false;
+
+	async function loadEditAttachments() {
+		if (!record || !open) { editAttachments = []; return; }
+		const refType = refTypeOfKind(kind);
+		if (!refType || !record.id) { editAttachments = []; return; }
+		attachmentsBusy = true;
+		try {
+			const res = await attachmentsAPI.list(refType, Number(record.id));
+			editAttachments = res.data.attachments ?? [];
+		} catch {
+			editAttachments = [];
+		} finally {
+			attachmentsBusy = false;
+		}
+	}
+
+	async function onEditAttachmentsChanged() {
+		await loadEditAttachments();
+		// The history and the member browser cache by a row-count key; this
+		// tells them a file changed so they re-read on the next render.
+		dispatch('attachmentschanged');
+	}
 
 	// Time fields
 	let eTime = '';
@@ -111,6 +160,8 @@
 	}
 
 	$: if (open && record) initFields();
+
+	$: if (open && record) loadEditAttachments();
 
 	function changeGrowthUnit(value: string) {
 		const next: GrowthUnitSystem = value === 'imperial' ? 'imperial' : 'metric';
@@ -458,6 +509,24 @@
 					</div>
 				{/if}
 			</div>
+
+			{#if refTypeOfKind(kind) && record?.id}
+				{#if attachmentsBusy}
+					<p class="mt-4 text-xs text-ink-soft">Loading files…</p>
+				{:else}
+					<div class="mt-4 border-t border-line-soft pt-3">
+						<AttachmentGallery
+							refType={refTypeOfKind(kind)}
+							refId={Number(record.id)}
+							attachments={editAttachments}
+							title="Attachments"
+							accept="image/*,application/pdf,.doc,.docx,.txt,.csv"
+							compact
+							on:change={onEditAttachmentsChanged}
+						/>
+					</div>
+				{/if}
+			{/if}
 
 			<div class="flex justify-end gap-2 mt-5">
 				<button type="button" on:click={close} class="px-4 py-2 bg-surface2 text-ink-soft rounded-md">Cancel</button>
