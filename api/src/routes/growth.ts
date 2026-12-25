@@ -7,6 +7,7 @@ import { bandsAtAge, percentileFor } from '../growth-percentile';
 import { type AuthEnv } from '../auth';
 import { emitActivity } from '../inventory-consume';
 import type { SubjectRow, GrowthRow, GrowthWithSubjectRow } from '../db-types';
+import { removeAttachmentsForRef } from './attachments';
 
 const growthRoutes = new Hono<AuthEnv>();
 
@@ -597,7 +598,8 @@ growthRoutes.delete('/:id{[0-9]+}', async (c) => {
       sql: 'DELETE FROM growth WHERE id = ?',
       args: [growthId]
     });
-    
+    await removeAttachmentsForRef(db, c.get('familyId'), 'growth', growthId);
+
     return c.json({ message: 'Growth record deleted successfully' });
   } catch (error) {
     c.get('log').error('delete growth record failed', { err: error });

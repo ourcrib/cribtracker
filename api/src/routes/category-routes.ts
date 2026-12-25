@@ -27,6 +27,7 @@ import { type AuthEnv } from '../auth';
 import { resolveTrackableMember, attachCreatedBy } from '../member-scope';
 import { parsePaging, countMatching } from '../paging';
 import { emitActivity } from '../inventory-consume';
+import { removeAttachmentsForRef } from './attachments';
 
 /** What a sheet's pin resolver gets: the stored row's scope, and the body. */
 export interface EmitContext {
@@ -175,6 +176,20 @@ export interface CategorySheet {
 
 const ID_PATTERN = '/:id{[0-9]+}';
 
+/** sheet.table -> the attachment ref_type its files are stored under. */
+const TABLE_REF_TYPE: Record<string, string> = {
+	feedings: 'feeding',
+	diapers: 'diaper',
+	sleep: 'sleep',
+	growth: 'growth',
+	events: 'event',
+	plans: 'plan',
+	vaccinations: 'vaccination',
+	moods: 'mood',
+	journal_entries: 'journal',
+	vitals: 'vital',
+};
+
 /** The canonical row-to-user access predicate, shared by every raw-mode handler. */
 async function rowAccessible(db: any, table: string, id: number, userId: string): Promise<boolean> {
 	const res = await db.execute({
@@ -252,8 +267,10 @@ export function categoryRoutes(sheet: CategorySheet): Hono<AuthEnv> {
 		});
 	}
 
-	// Get one (raw mode only — the camel trio never had it, and the sheet does not ask)
-	if (sheet.handlers.includes('get') && !camel) {
+	// Get one — both modes. The camel trio (moods/journal/vitals) gained GET /:id
+	// with the member attachment browser (issue #141): its "Edit record" jump
+	// needs a single-row fetch no matter how old the record is.
+	if (sheet.handlers.includes('get')) {
 		routes.get(ID_PATTERN, async (c) => {
 			try {
 				const id = parseInt(c.req.param('id'));
@@ -460,6 +477,10 @@ export function categoryRoutes(sheet: CategorySheet): Hono<AuthEnv> {
 					return c.json({ error: sheet.messages.notFound }, 404);
 				}
 				await db.execute({ sql: `DELETE FROM ${sheet.table} WHERE id = ?`, args: [id] });
+				const refType = TABLE_REF_TYPE[sheet.table];
+				if (refType) {
+					await removeAttachmentsForRef(db, c.get('familyId'), refType, id);
+				}
 				return c.json({ message: sheet.messages.deleted });
 			} catch (error) {
 				c.get('log').error(`delete ${sheet.nouns.article} ${sheet.nouns.singular} failed`, { err: error });

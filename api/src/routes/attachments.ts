@@ -42,6 +42,7 @@ const REF_TABLES: Record<string, string> = {
 	vaccination: 'vaccinations',
 	mood: 'moods',
 	journal: 'journal_entries',
+	vital: 'vitals',
 	subject: 'subjects',
 	// A solid meal (issue #139): reaction and meal photos hang off the meal row.
 	solid_meal: 'solid_meals',
@@ -88,10 +89,160 @@ export function shapeAttachment(r: any) {
 	};
 }
 
+/**
+ * The parent record every attachment is hung off, resolved in one pass per
+ * table — never one query per attachment row. The member attachment browser
+ * needs this so a file reads as "vaccination report card · 2 Mar" instead of a
+ * bare filename, and so its "Edit record" jump can land on the right record no
+ * matter how old it is.
+ *
+ * `record` is null for a subject/profile attachment (which has no parent row).
+ */
+interface RecordSummary {
+	kind: string;
+	category: string;
+	label: string | null;
+	summary: string | null;
+	occurredAt: string | null;
+}
+
+/**
+ * One summary query per distinct ref_type present in the list. The column
+ * subsets are minimal (an id/time/title triple), and each returns a map keyed
+ * by `${refType}:${refId}`. Attachment rows outside the returned set (a legacy
+ * `milestone` whose events row was already migrated, or a deleted record whose
+ * files are about to be swept) simply get `record: null`.
+ */
+async function resolveRecordSummaries(
+	db: SqliteFacade,
+	rows: { ref_type: string; ref_id: number }[],
+): Promise<Record<string, RecordSummary>> {
+	const byTable = new Map<string, number[]>();
+	for (const row of rows) {
+		// subject and vehicle/home-less refs have no tracking-record summary.
+		const table = REF_TABLES[row.ref_type];
+		if (!table || SUBJECTLESS.has(row.ref_type) || row.ref_type === 'subject') continue;
+		const ids = byTable.get(table) ?? [];
+		if (!ids.includes(row.ref_id)) ids.push(row.ref_id);
+		byTable.set(table, ids);
+	}
+
+	const out: Record<string, RecordSummary> = {};
+
+	// `categoryCol` names a column whose value is the *record's own* category —
+	// events.store their kind-ed category there, so a medical scan reads
+	// "Medical" rather than always "Milestones". `category` is the fallback for
+	// tables whose category is fixed by the table itself.
+	const queries: Record<string, { kind: string; category: string; labelCol?: string; summarySql?: string; timeCol: string; categoryCol?: string }> = {
+		feedings: { kind: 'feeding', category: 'feeds', timeCol: 'start_time', summarySql: 'type' },
+		diapers: { kind: 'diaper', category: 'diapers', timeCol: 'change_time', summarySql: 'type' },
+		sleep: { kind: 'sleep', category: 'sleep', timeCol: 'start_time' },
+		growth: { kind: 'growth', category: 'growth', timeCol: 'measurement_date' },
+		events: { kind: 'milestone', category: 'milestones', labelCol: 'title', summarySql: 'notes', timeCol: 'occurred_at', categoryCol: 'category' },
+		vaccinations: { kind: 'vaccine', category: 'vaccines', labelCol: 'name', summarySql: 'name', timeCol: 'date_given' },
+		moods: { kind: 'mood', category: 'moods', labelCol: 'mood', summarySql: 'mood', timeCol: 'recorded_at' },
+		journal_entries: { kind: 'journal', category: 'journal', labelCol: 'title', summarySql: 'body', timeCol: 'COALESCE(entry_date, created_at)' },
+		vitals: { kind: 'vital', category: 'vitals', labelCol: 'kind', timeCol: 'recorded_at' },
+		solid_meals: { kind: 'solid', category: 'solids', timeCol: 'eaten_at', labelCol: 'meal_type', summarySql: 'notes' },
+	};
+
+	for (const [table, ids] of byTable) {
+		const spec = queries[table];
+		if (!spec) continue;
+		const placeholders = ids.map(() => '?').join(', ');
+		const summaryCol = spec.summarySql ?? spec.labelCol ?? null;
+		// The resolved table is one of the fixed set above — never interpolate
+		// a request-derived string into SQL. The time column is aliased so the
+		// read-site does not have to index a computed expression like
+		// COALESCE(entry_date, created_at).
+		const select = [
+			'id',
+			`${spec.timeCol} AS occurred_at`,
+			...(spec.labelCol ? [spec.labelCol] : []),
+			...(spec.categoryCol && spec.categoryCol !== spec.labelCol ? [spec.categoryCol] : []),
+			...(summaryCol && summaryCol !== spec.labelCol && summaryCol !== spec.categoryCol ? [summaryCol] : []),
+		].join(', ');
+		const res = await db.execute({
+			sql: `SELECT ${select} FROM ${table} WHERE id IN (${placeholders})`,
+			args: ids,
+		});
+		for (const r of res.rows as any[]) {
+			const key = `${refTypeOfTable(table)}:${r.id}`;
+			const label = spec.labelCol ? (r[spec.labelCol] ?? null) : null;
+			const summary = summaryCol ? (r[summaryCol] ?? null) : null;
+			// events carry their real category in the row; a null falls back to
+			// the table's fixed one.
+			const category = spec.categoryCol ? (r[spec.categoryCol] ?? spec.category) : spec.category;
+			out[key] = {
+				kind: spec.kind,
+				category: String(category),
+				label: label === null ? null : String(label),
+				summary: summary === null ? null : String(summary),
+				occurredAt: r.occurred_at ?? null,
+			};
+			// A legacy `milestone` ref points at the same events row as the
+			// modern `event` spelling; answer both so a pre-migration attachment
+			// resolves its parent summary.
+			if (table === 'events') {
+				out[`milestone:${r.id}`] = out[key];
+			}
+		}
+	}
+	return out;
+}
+
+/**
+ * The reverse of REF_TABLES: which ref_type a record table's attachments are
+ * stored under. `events` is reached through both 'event' and 'milestone'; the
+ * summary is labelled by the modern 'event' spelling.
+ */
+function refTypeOfTable(table: string): string {
+	const map: Record<string, string> = {
+		feedings: 'feeding',
+		diapers: 'diaper',
+		sleep: 'sleep',
+		growth: 'growth',
+		events: 'event',
+		vaccinations: 'vaccination',
+		moods: 'mood',
+		journal_entries: 'journal',
+		vitals: 'vital',
+		solid_meals: 'solid_meal',
+	};
+	return map[table] ?? table;
+}
+
 let store: EncryptedBlobStore | null = null;
 function blobStore(): EncryptedBlobStore {
 	if (!store) store = EncryptedBlobStore.fromEnv();
 	return store;
+}
+
+/**
+ * Drop every attachment row (and its encrypted bytes) hung off a deleted
+ * record, so removing a record removes its files too (issue #141). Shared by
+ * the tracked-record delete paths — the category factory and the hand-written
+ * events/milestones routes. Best-effort: a blob-store hiccup must not
+ * resurrect the record.
+ */
+export async function removeAttachmentsForRef(
+	db: SqliteFacade,
+	familyId: string,
+	refType: string,
+	refId: number,
+): Promise<void> {
+	try {
+		const rows = (await db.execute({
+			sql: 'SELECT id, blob_id, created_at FROM attachments WHERE ref_type = ? AND ref_id = ?',
+			args: [refType, refId],
+		})).rows as any[];
+		for (const row of rows) {
+			await blobStore().remove(familyId, String(row.blob_id), new Date(String(row.created_at))).catch(() => {});
+			await db.execute({ sql: 'DELETE FROM attachments WHERE id = ?', args: [row.id] });
+		}
+	} catch {
+		// A file sweep is never allowed to fail the record delete.
+	}
 }
 
 /**
@@ -257,13 +408,26 @@ attachmentRoutes.get('/', async (c) => {
 		const scope = await resolveTrackableMember(db, c.get('userId'), memberId);
 		if (!scope) return c.json({ error: 'Member not found or access denied' }, 404);
 
+		const member = (await db.execute({
+			sql: 'SELECT avatar FROM family_members WHERE id = ? LIMIT 1',
+			args: [memberId],
+		})).rows[0] as { avatar?: string | null } | undefined;
+		// The profile photo is an attachment row too, but it is not a *file* in
+		// the member's browser — it is the avatar. Exclude its marker so the
+		// browser shows real subject files, not the portrait already on screen.
+		const avatarId = member?.avatar && /^[0-9]+$/.test(String(member.avatar)) ? Number(member.avatar) : null;
+
 		const rows = (await db.execute({
 			sql: `SELECT id, subject_id, ref_type, ref_id, filename, content_type, size, ocr_text, ocr_status, ocr_language, created_at, created_by
 			      FROM attachments WHERE subject_id = ? ORDER BY created_at DESC LIMIT ?`,
 			args: [scope.subjectId, LIST_LIMIT],
-		})).rows;
+		})).rows as any[];
 
-		return c.json({ attachments: rows.map(shapeAttachment) });
+		const kept = avatarId === null ? rows : rows.filter((r: any) => Number(r.id) !== avatarId);
+		const records = await resolveRecordSummaries(db, kept);
+		const shaped = kept.map((r: any) => ({ ...shapeAttachment(r), record: records[`${r.ref_type}:${r.ref_id}`] ?? null }));
+
+		return c.json({ attachments: shaped });
 	}
 
 	const refType = c.req.query('refType') ?? '';
@@ -419,10 +583,14 @@ attachmentRoutes.delete('/:id{[0-9]+}', async (c) => {
 
 	await blobStore().remove(familyId, String(row.blob_id), new Date(String(row.created_at)));
 	await db.execute({ sql: 'DELETE FROM attachments WHERE id = ?', args: [id] });
-	// A cover photo is referenced twice — once by this row, once by the
-	// marker column. Clearing the marker here keeps the pointer from outliving
-	// the bytes, so the page falls back to its placeholder instead of 404ing.
+	// The same attachment id can double as a pointer marker — a cover photo, a
+	// member avatar, a home picture — referenced by an id column elsewhere.
+	// Clearing each marker here keeps the pointer from outliving the bytes, so
+	// the page falls back to its placeholder instead of 404ing (issue #141).
 	await db.execute({ sql: 'UPDATE home_assets SET picture = NULL WHERE picture = ?', args: [String(id)] });
+	await db.execute({ sql: 'UPDATE family_members SET avatar = NULL WHERE avatar = ?', args: [String(id)] });
+	await db.execute({ sql: 'UPDATE subjects SET avatar = NULL WHERE avatar = ?', args: [String(id)] });
+	await db.execute({ sql: 'UPDATE homes SET picture = NULL WHERE picture = ?', args: [String(id)] });
 	return c.json({ message: 'Attachment removed' });
 });
 

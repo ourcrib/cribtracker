@@ -21,6 +21,7 @@ import { parsePaging } from '../paging';
 import { RECORD_SKEW_MS } from '../category-registry';
 import { emitActivity } from '../inventory-consume';
 import { effectiveTimezone } from '../timezone';
+import { removeAttachmentsForRef } from './attachments';
 import {
 	MAJOR_ALLERGENS,
 	FOOD_GROUPS,
@@ -685,6 +686,29 @@ solidRoutes.post('/', zValidator('json', createMealSchema), async (c) => {
 	}
 });
 
+solidRoutes.get('/:id{[0-9]+}', async (c) => {
+	try {
+		const db = c.get('db');
+		const userId = c.get('userId');
+		const id = Number(c.req.param('id'));
+		const row = (await db.execute({
+			sql: `SELECT m.* FROM solid_meals m
+			      JOIN subjects s ON m.subject_id = s.id
+			      JOIN households h ON s.household_id = h.id
+			      JOIN user_households uh ON h.id = uh.household_id
+			      WHERE m.id = ? AND uh.user_id = ?`,
+			args: [id, userId],
+		})).rows[0];
+		if (!row) return c.json({ error: 'Meal not found or access denied' }, 404);
+		const itemRows = (await db.execute({ sql: 'SELECT * FROM solid_meal_items WHERE meal_id = ? ORDER BY id ASC', args: [id] })).rows;
+		await attachCreatedBy(db, [row]);
+		return c.json({ meal: shapeMeal({ ...row, items: itemRows }) });
+	} catch (error) {
+		c.get('log').error('get solid meal failed', { err: error });
+		return c.json({ error: 'Failed to fetch the solid meal' }, 500);
+	}
+});
+
 solidRoutes.put('/:id{[0-9]+}', zValidator('json', updateMealSchema), async (c) => {
 	try {
 		const db = c.get('db');
@@ -777,6 +801,7 @@ solidRoutes.delete('/:id{[0-9]+}', async (c) => {
 		if (!owned) return c.json({ error: 'Meal not found or access denied' }, 404);
 		await db.execute({ sql: 'DELETE FROM solid_meal_items WHERE meal_id = ?', args: [id] });
 		await db.execute({ sql: 'DELETE FROM solid_meals WHERE id = ?', args: [id] });
+		await removeAttachmentsForRef(db, c.get('familyId'), 'solid_meal', id);
 		return c.json({ message: 'Solid meal deleted' });
 	} catch (error) {
 		c.get('log').error('delete solid meal failed', { err: error });

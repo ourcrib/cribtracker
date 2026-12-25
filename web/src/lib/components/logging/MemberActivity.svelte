@@ -6,6 +6,7 @@
 	import TodaySummary from './TodaySummary.svelte';
 	import MedicationsPanel from './MedicationsPanel.svelte';
 	import SolidsPanel from './SolidsPanel.svelte';
+	import { attachmentsAPI } from '$lib/api/attachments';
 
 	/**
 	 * Everything shown for one member on both the dashboard and the family
@@ -36,9 +37,25 @@
 	export let totals: Record<string, number> = {};
 	export let loadingMore = false;
 
-	const dispatch = createEventDispatcher<{ log: { kind: string }; autostopped: { message: string }; loadmore: void; refresh: void; pin: { kind: string }; unpin: { kind: string }; saveTiles: { tiles: string[] | null } }>();
+	const dispatch = createEventDispatcher<{ log: { kind: string }; autostopped: { message: string }; loadmore: void; refresh: void; pin: { kind: string }; unpin: { kind: string }; saveTiles: { tiles: string[] | null }; files: void }>();
 
 	$: firstQuick = activeCategories[0] || 'feeds';
+
+	// How many files this member has, for the Files shortcut on the activities
+	// card. Loaded lazily so the feed itself never pays for the browser.
+	let filesCount: number | null = null;
+
+	async function loadFilesCount() {
+		if (!memberId) { filesCount = null; return; }
+		try {
+			const res = await attachmentsAPI.listForMember(memberId);
+			filesCount = (res.data.attachments ?? []).length;
+		} catch {
+			filesCount = null;
+		}
+	}
+
+	$: if (memberId) loadFilesCount();
 </script>
 
 <QuickActions
@@ -78,7 +95,12 @@
 <div class="bg-surface rounded-lg shadow-card p-5 border border-line-soft" id="activities">
 	<div class="flex items-center justify-between mb-4">
 		<h3 class="text-lg font-display font-semibold">Activities</h3>
-		<button type="button" on:click={() => dispatch('log', { kind: firstQuick })} class="text-sm font-semibold text-link hover:underline">Log activity +</button>
+		<div class="flex items-center gap-3">
+			<button type="button" on:click={() => dispatch('files')} class="text-sm font-semibold text-link hover:underline" data-testid="activities-files-link">
+				Files{filesCount != null ? ` (${filesCount})` : ''}
+			</button>
+			<button type="button" on:click={() => dispatch('log', { kind: firstQuick })} class="text-sm font-semibold text-link hover:underline">Log activity +</button>
+		</div>
 	</div>
 	<ActivityHistory
 		{feedings} {diapers} {sleeps} {growths}
@@ -89,5 +111,6 @@
 		{memberId}
 		on:loadmore={() => dispatch('loadmore')}
 		on:refresh={() => dispatch('refresh')}
+		on:attachmentschanged={loadFilesCount}
 	/>
 </div>

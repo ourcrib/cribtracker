@@ -173,6 +173,7 @@
 			<button type="button" on:click={() => (tab = 'tried')} class="{tab === 'tried' ? 'bg-surface text-ink shadow-sm' : 'text-ink-soft hover:text-ink'} h-9 px-3 rounded-md text-sm font-semibold transition-colors">Tried</button>
 			<button type="button" on:click={() => (tab = 'guide')} class="{tab === 'guide' ? 'bg-surface text-ink shadow-sm' : 'text-ink-soft hover:text-ink'} h-9 px-3 rounded-md text-sm font-semibold transition-colors">Guide</button>
 		</div>
+		<a href="/reports?tab=solids&memberId={memberId}" class="ml-auto text-sm font-semibold text-link hover:underline">Full report &rarr;</a>
 	</div>
 
 	{#if !loaded}

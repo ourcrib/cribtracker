@@ -7,6 +7,7 @@
 	import { todayKey, dayKeyOffset } from '$lib/logging/format';
 	import type { DailyReport } from '$lib/api/types';
 	import DailySeriesChart from '$lib/components/reports/DailySeriesChart.svelte';
+	import SolidsReport from '$lib/components/reports/SolidsReport.svelte';
 	import { categoryColorVar } from '$lib/components/reports/categoryColors';
 	import Trends from '$lib/components/logging/Trends.svelte';
 	import GrowthChart from '$lib/components/logging/GrowthChart.svelte';
@@ -20,6 +21,28 @@
 	let loaded = false;
 	let loading = false;
 	let error = '';
+
+	// Report mode: the daily oz/stock overlay, or the cumulative solids
+	// checklist. Synced to ?tab=solids via history.replaceState (no $app/stores).
+	let mode: 'daily' | 'solids' = 'daily';
+
+	function setMode(next: 'daily' | 'solids') {
+		mode = next;
+		if (typeof window !== 'undefined' && window.history?.replaceState) {
+			const url = new URL(window.location.href);
+			if (next === 'solids') url.searchParams.set('tab', 'solids');
+			else url.searchParams.delete('tab');
+			window.history.replaceState(null, '', url.toString());
+		}
+	}
+
+	// The member the solids report is scoped to. Defaults to ?memberId= if valid,
+	// else the first member who tracks solids, else members[0].
+	$: solidsMembers = members.filter((m) => m.type === 'child' && m.categories.includes('solids'));
+	$: solidsMemberId = (() => {
+		if (memberId && solidsMembers.some((m) => m.id === memberId)) return memberId;
+		return solidsMembers[0]?.id ?? members[0]?.id ?? null;
+	})();
 
 	// A preset day count, or 'custom' with an explicit from/to range.
 	let range: number | 'custom' = 30;
@@ -141,6 +164,9 @@
 				if (mParam && members.some((m) => m.id === Number(mParam))) {
 					memberId = Number(mParam);
 				}
+				if (new URLSearchParams(window.location.search).get('tab') === 'solids') {
+					mode = 'solids';
+				}
 			}
 			await loadReport();
 		} catch (e: any) {
@@ -228,14 +254,43 @@
 	<div class="mb-4">
 		<h1 class="text-2xl font-display font-semibold text-ink">Reports</h1>
 		<p class="text-sm text-ink-soft mt-1">
-			Per-day volume and inventory use over time. Tap a day on the chart to see
-			what made it up. Days follow the family's timezone.
+			{#if mode === 'solids'}
+				What this child has tried and what's still outstanding, across first foods and the 9 major allergens.
+			{:else}
+				Per-day volume and inventory use over time. Tap a day on the chart to see
+				what made it up. Days follow the family's timezone.
+			{/if}
 		</p>
 	</div>
 
 	{#if error}<p class="text-sm text-danger-text mb-3">{error}</p>{/if}
 
 	{#if loaded}
+		<div class="flex flex-wrap items-center gap-3 mb-4">
+			<div class="flex bg-surface2 rounded-md p-1" role="group" aria-label="Report mode">
+				<button type="button" on:click={() => setMode('daily')} data-testid="report-mode-daily" class="{mode === 'daily' ? 'bg-surface text-ink shadow-sm' : 'text-ink-soft hover:text-ink'} h-9 px-3 rounded-md text-sm font-semibold transition-colors">Daily &amp; stock</button>
+				<button type="button" on:click={() => setMode('solids')} data-testid="report-mode-solids" class="{mode === 'solids' ? 'bg-surface text-ink shadow-sm' : 'text-ink-soft hover:text-ink'} h-9 px-3 rounded-md text-sm font-semibold transition-colors">Solid foods</button>
+			</div>
+
+			{#if mode === 'solids'}
+				<label class="flex items-center gap-2 text-sm text-ink-soft">
+					<span>For</span>
+					<select class="px-3 py-2 border border-line rounded-md bg-surface text-ink text-sm" on:change={onMember}>
+						{#each solidsMembers as m (m.id)}
+							<option value={m.id} selected={solidsMemberId === m.id}>{m.name}</option>
+						{/each}
+					</select>
+				</label>
+			{/if}
+		</div>
+
+		{#if mode === 'solids'}
+			{#if solidsMemberId}
+				<SolidsReport memberId={solidsMemberId} />
+			{:else}
+				<p class="text-sm text-ink-soft">Add a child who tracks solids to see this report.</p>
+			{/if}
+		{:else}
 		<div class="flex flex-wrap items-center gap-3 mb-4">
 			<div class="segmented inline-flex rounded-lg border border-line-soft overflow-hidden" role="group" aria-label="Range">
 				{#each RANGES as r (r)}
@@ -467,6 +522,7 @@
 					</div>
 				{/if}
 			</div>
+		{/if}
 		{/if}
 	{/if}
 </div>
