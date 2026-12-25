@@ -67,6 +67,37 @@ export interface Vital {
   createdByName: string | null;
 }
 
+/** A food offered in a solid meal (issue #139). */
+export interface SolidMealItem {
+  id: number;
+  foodCode: string | null;
+  customFoodId: number | null;
+  name: string;
+  foodGroup: string;
+  allergens: string[];
+  ironRich: boolean;
+  response: 'liked' | 'neutral' | 'refused';
+  suspectAllergen: boolean;
+}
+
+/** A solid meal / tasting record — one plate of foods, with optional reaction. */
+export interface SolidMeal {
+  id: number;
+  memberId: number;
+  eatenAt: string;
+  mealType: string;
+  preparation: string | null;
+  items: SolidMealItem[];
+  hasReaction: boolean;
+  reactionSeverity: string | null;
+  reactionSymptoms: string[];
+  reactionOnset: string | null;
+  notes: string | null;
+  createdAt: string;
+  createdBy: string | null;
+  createdByName: string | null;
+}
+
 /** A standing medication with its schedule state. */
 export interface Medication {
   id: number;

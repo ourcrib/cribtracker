@@ -36,6 +36,7 @@ import { journalRoutes } from './routes/journal';
 import { reminderRoutes } from './routes/reminders';
 import { medicationRoutes } from './routes/medications';
 import { vitalRoutes } from './routes/vitals';
+import { solidRoutes } from './routes/solids';
 import { notificationStatusRoutes } from './routes/notification-status';
 import { reportRoutes } from './routes/reports';
 import mcpRoutes from './routes/mcp';
@@ -131,6 +132,7 @@ app.route('/api/v1/journal', journalRoutes);
 app.route('/api/v1/reminders', reminderRoutes);
 app.route('/api/v1/medications', medicationRoutes);
 app.route('/api/v1/vitals', vitalRoutes);
+app.route('/api/v1/solids', solidRoutes);
 app.route('/api/v1/mcp', mcpRoutes);
 
 // MCP tool server (issue #83). Deliberately outside /api/v1: it authenticates

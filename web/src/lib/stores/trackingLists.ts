@@ -11,10 +11,10 @@ import { writable, get } from 'svelte/store';
 import { loadListsCache, saveListsCache } from '$lib/cache';
 import { notify, fail } from '$lib/stores/feedback';
 import { familyStore, familyActions } from '$lib/stores/family';
-import { feedingAPI, diaperAPI, sleepAPI, growthAPI, milestoneAPI, vaccinationAPI, moodAPI, journalAPI, vitalsAPI } from '$lib/api/records';
+import { feedingAPI, diaperAPI, sleepAPI, growthAPI, milestoneAPI, vaccinationAPI, moodAPI, journalAPI, vitalsAPI, solidsAPI } from '$lib/api/records';
 import type { PageOptions } from '$lib/api/types';
 
-type ListKey = 'feedings' | 'diapers' | 'sleeps' | 'growths' | 'milestones' | 'vaccinations' | 'moods' | 'journalEntries' | 'vitals';
+type ListKey = 'feedings' | 'diapers' | 'sleeps' | 'growths' | 'milestones' | 'vaccinations' | 'moods' | 'journalEntries' | 'vitals' | 'solidMeals';
 
 interface TrackingListsState {
 	feedings: any[];
@@ -26,6 +26,7 @@ interface TrackingListsState {
 	moods: any[];
 	journalEntries: any[];
 	vitals: any[];
+	solidMeals: any[];
 	// Server-side row count per list, used to offer "Load older records" only
 	// when the server actually holds more than what is loaded.
 	listTotals: Record<string, number>;
@@ -42,6 +43,7 @@ const EMPTY_LISTS: Record<ListKey, any[]> = {
 	moods: [],
 	journalEntries: [],
 	vitals: [],
+	solidMeals: [],
 };
 
 export const trackingListsStore = writable<TrackingListsState>({
@@ -66,6 +68,7 @@ const LIST_SOURCES = [
 	{ key: 'moods', field: 'moods', page: (id: number, o: PageOptions) => moodAPI.getPage(id, o) },
 	{ key: 'journalEntries', field: 'entries', page: (id: number, o: PageOptions) => journalAPI.getPage(id, o) },
 	{ key: 'vitals', field: 'vitals', page: (id: number, o: PageOptions) => vitalsAPI.getPage(id, o) },
+	{ key: 'solidMeals', field: 'meals', page: (id: number, o: PageOptions) => solidsAPI.getPage(id, o) },
 ] as const;
 
 function currentLists(state: TrackingListsState): Record<ListKey, any[]> {
@@ -79,6 +82,7 @@ function currentLists(state: TrackingListsState): Record<ListKey, any[]> {
 		moods: state.moods,
 		journalEntries: state.journalEntries,
 		vitals: state.vitals,
+		solidMeals: state.solidMeals,
 	};
 }
 
@@ -112,10 +116,11 @@ async function refreshLists(): Promise<void> {
 			moods: cached.moods,
 			journalEntries: cached.journalEntries,
 			vitals: cached.vitals,
+			solidMeals: cached.solidMeals,
 		}));
 	}
 	try {
-		const [f, d, s, g, m, v, mo, j, vi] = await Promise.all([
+		const [f, d, s, g, m, v, mo, j, vi, so] = await Promise.all([
 			feedingAPI.getPage(memberId, { limit: HISTORY_PAGE_SIZE }),
 			diaperAPI.getPage(memberId, { limit: HISTORY_PAGE_SIZE }),
 			sleepAPI.getPage(memberId, { limit: HISTORY_PAGE_SIZE }),
@@ -125,6 +130,7 @@ async function refreshLists(): Promise<void> {
 			moodAPI.getPage(memberId, { limit: HISTORY_PAGE_SIZE }),
 			journalAPI.getPage(memberId, { limit: HISTORY_PAGE_SIZE }),
 			vitalsAPI.getPage(memberId, { limit: HISTORY_PAGE_SIZE }),
+			solidsAPI.getPage(memberId, { limit: HISTORY_PAGE_SIZE }),
 		]);
 		const next = {
 			feedings: f.data.feedings,
@@ -136,6 +142,7 @@ async function refreshLists(): Promise<void> {
 			moods: mo.data.moods ?? [],
 			journalEntries: j.data.entries ?? [],
 			vitals: vi.data.vitals ?? [],
+			solidMeals: so.data.meals ?? [],
 		};
 		trackingListsStore.update((state) => ({
 			...state,
@@ -150,6 +157,7 @@ async function refreshLists(): Promise<void> {
 				moods: mo.data.total ?? next.moods.length,
 				journalEntries: j.data.total ?? next.journalEntries.length,
 				vitals: vi.data.total ?? next.vitals.length,
+				solidMeals: so.data.total ?? next.solidMeals.length,
 			},
 		}));
 		saveListsCache(memberId, next);
@@ -184,7 +192,7 @@ async function loadMoreLists(): Promise<void> {
 		saveListsCache(memberId, {
 			feedings: next.feedings, diapers: next.diapers, sleeps: next.sleeps, growths: next.growths,
 			milestones: next.milestones, vaccinations: next.vaccinations, moods: next.moods,
-			journalEntries: next.journalEntries, vitals: next.vitals,
+			journalEntries: next.journalEntries, vitals: next.vitals, solidMeals: next.solidMeals,
 		});
 	} catch (e: any) {
 		notify(e.response?.data?.error || 'Could not load older records.');

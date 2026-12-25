@@ -328,6 +328,93 @@ const RECORD_SPECS: RecordWriteSpec[] = [
 export function registerWriteTools(server: McpServer, ctx: ToolContext): void {
   for (const spec of RECORD_SPECS) registerRecordWrites(server, ctx, spec);
 
+  // ── Solid meals (issue #139) ──────────────────────────────────────────────
+  server.registerTool(
+    'log_solid_meal',
+    {
+      title: 'Log a solid meal',
+      description:
+        'Record a solid meal or tasting for one child: one or more foods (built-in code, custom_food id, or a free-text name) with per-food responses, plus meal type, preparation and an optional reaction.',
+      inputSchema: {
+        memberId: z.number().int().positive().describe('The child id from list_children'),
+        eatenAt: z.string().optional().describe('ISO 8601 (default: now)'),
+        mealType: z.enum(['breakfast', 'lunch', 'dinner', 'snack', 'taste']).optional(),
+        preparation: z.enum(['puree', 'mashed', 'finger_food', 'mixed']).optional(),
+        items: z.array(z.object({
+          foodCode: z.string().max(80).optional(),
+          customFoodId: z.number().int().positive().optional(),
+          name: z.string().min(1).max(120).optional(),
+          response: z.enum(['liked', 'neutral', 'refused']).optional(),
+          suspectAllergen: z.boolean().optional(),
+        })).min(1).max(24),
+        notes: z.string().max(5000).optional(),
+        hasReaction: z.boolean().optional(),
+        reactionSeverity: z.enum(['mild', 'moderate', 'severe']).optional(),
+        reactionSymptoms: z.array(z.enum(['hives', 'redness_around_mouth', 'swelling', 'vomiting', 'diarrhea', 'fussiness', 'runny_nose', 'cough_wheeze', 'other'])).max(9).optional(),
+        reactionOnset: z.enum(['minutes', 'within_2h', 'delayed_2h_plus']).optional(),
+      },
+      annotations: WRITE,
+    },
+    async (args) => {
+      try {
+        const body: Record<string, unknown> = { ...args };
+        if (body.eatenAt === undefined) body.eatenAt = new Date().toISOString();
+        const data = await callFamilyRoute<{ message: string; meal: unknown }>({
+          ...ctx,
+          path: '/api/v1/solids',
+          method: 'POST',
+          body,
+          tool: 'log_solid_meal',
+        });
+        return jsonResult({ message: data.message, meal: data.meal });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'update_solid_meal',
+    {
+      title: 'Update a solid meal',
+      description: 'Correct an existing solid meal (time, meal type, foods, or reaction details).',
+      inputSchema: {
+        id: idField.describe('The solid meal id, from get_solids'),
+        eatenAt: z.string().optional(),
+        mealType: z.enum(['breakfast', 'lunch', 'dinner', 'snack', 'taste']).optional(),
+        preparation: z.enum(['puree', 'mashed', 'finger_food', 'mixed']).optional(),
+        items: z.array(z.object({
+          foodCode: z.string().max(80).optional(),
+          customFoodId: z.number().int().positive().optional(),
+          name: z.string().min(1).max(120).optional(),
+          response: z.enum(['liked', 'neutral', 'refused']).optional(),
+          suspectAllergen: z.boolean().optional(),
+        })).min(1).max(24).optional(),
+        notes: z.string().max(5000).nullable().optional(),
+        hasReaction: z.boolean().optional(),
+        reactionSeverity: z.enum(['mild', 'moderate', 'severe']).nullable().optional(),
+        reactionSymptoms: z.array(z.enum(['hives', 'redness_around_mouth', 'swelling', 'vomiting', 'diarrhea', 'fussiness', 'runny_nose', 'cough_wheeze', 'other'])).max(9).nullable().optional(),
+        reactionOnset: z.enum(['minutes', 'within_2h', 'delayed_2h_plus']).nullable().optional(),
+      },
+      annotations: UPDATE,
+    },
+    async (args) => {
+      try {
+        const { id, ...body } = args as { id: number } & Record<string, unknown>;
+        const data = await callFamilyRoute<{ message: string; meal: unknown }>({
+          ...ctx,
+          path: `/api/v1/solids/${id}`,
+          method: 'PUT',
+          body,
+          tool: 'update_solid_meal',
+        });
+        return jsonResult({ message: data.message, meal: data.meal });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
   // ── Appointments (plans) ──────────────────────────────────────────────────
   server.registerTool(
     'create_appointment',

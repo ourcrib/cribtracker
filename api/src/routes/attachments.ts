@@ -44,6 +44,8 @@ const REF_TABLES: Record<string, string> = {
 	journal: 'journal_entries',
 	vital: 'vitals',
 	subject: 'subjects',
+	// A solid meal (issue #139): reaction and meal photos hang off the meal row.
+	solid_meal: 'solid_meals',
 	// HOME modules: a photo or manual for the thing itself, and the receipt or
 	// before/after photo for the work done on it. Neither table carries a
 	// subject_id — an asset belongs to the family, not to a person — so these
@@ -141,6 +143,7 @@ async function resolveRecordSummaries(
 		moods: { kind: 'mood', category: 'moods', labelCol: 'mood', summarySql: 'mood', timeCol: 'recorded_at' },
 		journal_entries: { kind: 'journal', category: 'journal', labelCol: 'title', summarySql: 'body', timeCol: 'COALESCE(entry_date, created_at)' },
 		vitals: { kind: 'vital', category: 'vitals', labelCol: 'kind', timeCol: 'recorded_at' },
+		solid_meals: { kind: 'solid', category: 'solids', timeCol: 'eaten_at', labelCol: 'meal_type', summarySql: 'notes' },
 	};
 
 	for (const [table, ids] of byTable) {
@@ -204,6 +207,7 @@ function refTypeOfTable(table: string): string {
 		moods: 'mood',
 		journal_entries: 'journal',
 		vitals: 'vital',
+		solid_meals: 'solid_meal',
 	};
 	return map[table] ?? table;
 }

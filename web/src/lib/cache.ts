@@ -12,6 +12,7 @@ export type ListsCache = {
 	moods: any[];
 	journalEntries: any[];
 	vitals: any[];
+	solidMeals: any[];
 	savedAt: string;
 };
 
@@ -47,6 +48,7 @@ export function loadListsCache(memberId: number): ListsCache | null {
 			moods: parsed.moods ?? [],
 			journalEntries: parsed.journalEntries ?? [],
 			vitals: parsed.vitals ?? [],
+			solidMeals: parsed.solidMeals ?? [],
 			savedAt: parsed.savedAt ?? '',
 		};
 	} catch {

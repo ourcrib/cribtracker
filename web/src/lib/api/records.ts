@@ -3,7 +3,7 @@
 // vitals, and medications.
 import type { MilestoneKind } from '$lib/shared';
 import api from './client';
-import type { PageOptions, Vital, Medication, MedicationFrequency } from './types';
+import type { PageOptions, Vital, Medication, MedicationFrequency, SolidMeal } from './types';
 
 function pageQuery(opts?: PageOptions): string {
   if (!opts) return '';
@@ -156,6 +156,25 @@ export const vitalsAPI = {
   update: (id: number, data: Partial<{ kind: string; systolic: number | null; diastolic: number | null; value: number | null; recordedAt: string; notes: string | null }>) =>
     api.put<{ vital: Vital }>(`/vitals/${id}`, data),
   delete: (id: number) => api.delete(`/vitals/${id}`),
+};
+
+export const solidsAPI = {
+  getAll: (memberId: number) => api.get<{ meals: SolidMeal[]; total: number }>(`/solids?memberId=${memberId}`),
+  getPage: (memberId: number, opts?: PageOptions) =>
+    api.get<{ meals: SolidMeal[]; total: number }>(`/solids?memberId=${memberId}${pageQuery(opts)}`),
+  getById: (id: number) => api.get<{ meal: SolidMeal }>(`/solids/${id}`),
+  catalog: () => api.get('/solids/catalog'),
+  summary: (memberId: number) => api.get(`/solids/summary?memberId=${memberId}`),
+  createFood: (data: { name: string; foodGroup?: string; allergens?: string[]; ironRich?: boolean; notes?: string }) =>
+    api.post('/solids/foods', data),
+  updateFood: (id: number, data: Partial<{ name: string; foodGroup: string; allergens: string[] | null; ironRich: boolean; notes: string | null }>) =>
+    api.put(`/solids/foods/${id}`, data),
+  deleteFood: (id: number) => api.delete(`/solids/foods/${id}`),
+  create: (data: { memberId: number; eatenAt: string; mealType?: string; preparation?: string; items: any[]; notes?: string; hasReaction?: boolean; reactionSeverity?: string; reactionSymptoms?: string[]; reactionOnset?: string }) =>
+    api.post<{ meal: SolidMeal }>('/solids', data),
+  update: (id: number, data: Partial<{ eatenAt: string; mealType: string; preparation: string; items: any[]; notes: string | null; hasReaction: boolean; reactionSeverity: string | null; reactionSymptoms: string[] | null; reactionOnset: string | null }>) =>
+    api.put<{ meal: SolidMeal }>(`/solids/${id}`, data),
+  delete: (id: number) => api.delete(`/solids/${id}`),
 };
 
 export const medicationAPI = {

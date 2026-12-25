@@ -116,6 +116,7 @@
 	$: moods = $trackingListsStore.moods;
 	$: journalEntries = $trackingListsStore.journalEntries;
 	$: vitals = $trackingListsStore.vitals;
+	$: solidMeals = $trackingListsStore.solidMeals;
 	$: listTotals = $trackingListsStore.listTotals;
 	$: loadingMore = $trackingListsStore.loadingMore;
 
@@ -621,7 +622,7 @@
 			</div>
 		{/if}
 
-		{#if memberView === 'activity'}
+{#if memberView === 'activity'}
 			<MemberActivity
 				memberName={selectedMember?.name || 'Selected'}
 				memberId={selectedMemberId}
@@ -631,7 +632,7 @@
 				dashboardTiles={selectedMember?.dashboardTiles ?? null}
 				stage={selectedMember?.stage ?? null}
 				{feedings} {diapers} {sleeps} {growths}
-				{milestones} {vaccinations} {moods} {journalEntries} {vitals}
+				{milestones} {vaccinations} {moods} {journalEntries} {vitals} {solidMeals}
 				totals={listTotals}
 				{loadingMore}
 				on:log={(e) => openLog(e.detail.kind)}

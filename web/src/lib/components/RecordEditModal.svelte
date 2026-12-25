@@ -2,7 +2,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import {
 		feedingAPI, diaperAPI, sleepAPI, growthAPI, milestoneAPI,
-		vaccinationAPI, moodAPI, journalAPI, vitalsAPI,
+		vaccinationAPI, moodAPI, journalAPI, vitalsAPI, solidsAPI,
 	} from '$lib/api/records';
 	import { attachmentsAPI } from '$lib/api/attachments';
 	import type { AttachmentMeta } from '$lib/api/types';
@@ -35,6 +35,7 @@
 			case 'milestone': return 'event';
 			case 'vaccine': return 'vaccination';
 			case 'vital': return 'vital';
+			case 'solid': return 'solid_meal';
 			case 'mood': return 'mood';
 			case 'journal': return 'journal';
 			default: return '';
@@ -102,6 +103,14 @@
 	let eSystolic: number | string = '';
 	let eDiastolic: number | string = '';
 	let eValue: number | string = '';
+	// Solids
+	let eMealType = '';
+	let ePreparation = '';
+	let eHasReaction = false;
+	let eReactionSeverity = '';
+	let eReactionOnset = '';
+	let eReactionSymptoms: string[] = [];
+	let eFoods = '';
 	// Shared
 	let eNotes = '';
 
@@ -156,6 +165,13 @@
 		eSystolic = field(r, 'systolic') ?? '';
 		eDiastolic = field(r, 'diastolic') ?? '';
 		eValue = field(r, 'value') ?? '';
+		eMealType = String(field(r, 'mealType') ?? 'taste');
+		ePreparation = String(field(r, 'preparation') ?? '');
+		eHasReaction = !!field(r, 'hasReaction');
+		eReactionSeverity = String(field(r, 'reactionSeverity') ?? 'mild');
+		eReactionOnset = String(field(r, 'reactionOnset') ?? 'minutes');
+		eReactionSymptoms = Array.isArray(field(r, 'reactionSymptoms')) ? field(r, 'reactionSymptoms') : [];
+		eFoods = (field(r, 'items') ?? []).map((i: any) => i.name).join(', ');
 		eNotes = String(field(r, 'notes') ?? '');
 	}
 
@@ -275,6 +291,17 @@
 					recordedAt: time,
 					notes: eNotes || undefined,
 				});
+			} else if (kind === 'solid') {
+				await solidsAPI.update(id, {
+					eatenAt: time,
+					mealType: eMealType || undefined,
+					preparation: ePreparation || undefined,
+					notes: eNotes || null,
+					hasReaction: eHasReaction,
+					reactionSeverity: eHasReaction ? eReactionSeverity : null,
+					reactionOnset: eHasReaction ? eReactionOnset : null,
+					reactionSymptoms: eHasReaction ? eReactionSymptoms : null,
+				});
 			} else if (kind === 'journal') {
 				await journalAPI.update(id, {
 					title: eTitle || undefined,
@@ -300,7 +327,7 @@
 	<div class="fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Edit record">
 		<button type="button" class="absolute inset-0 bg-ink/40" aria-label="Close dialog" on:click={close}></button>
 		<div class="relative bg-surface rounded-lg shadow-card p-4 md:p-6 w-full max-w-md max-h-[90vh] overflow-y-auto">
-			<h3 class="text-xl font-display font-semibold mb-1">Edit {kind === 'pumping' ? 'pump session' : kind === 'vital' ? 'vital sign' : kind}</h3>
+			<h3 class="text-xl font-display font-semibold mb-1">Edit {kind === 'pumping' ? 'pump session' : kind === 'vital' ? 'vital sign' : kind === 'solid' ? 'solid meal' : kind}</h3>
 			{#if record && (record.created_by_name || record.createdByName)}
 				<p class="text-xs text-ink-soft mb-4">Recorded by {record.created_by_name || record.createdByName}</p>
 			{:else}
@@ -491,6 +518,59 @@
 						<label for="edit-record-mood" class="block text-sm font-medium text-ink-soft mb-1">Mood</label>
 						<input id="edit-record-mood" type="text" bind:value={eMood} class="w-full px-3 py-2 border border-line rounded-md" />
 					</div>
+				{:else if kind === 'solid'}
+					<div>
+						<label for="edit-record-solid-foods" class="block text-sm font-medium text-ink-soft mb-1">Foods</label>
+						<input id="edit-record-solid-foods" type="text" bind:value={eFoods} disabled class="w-full px-3 py-2 border border-line rounded-md bg-surface2 text-ink-soft" />
+						<p class="text-xs text-ink-soft mt-1">Foods are edited from the log form.</p>
+					</div>
+					<div class="grid grid-cols-2 gap-3">
+						<div>
+							<label for="edit-record-solid-meal" class="block text-sm font-medium text-ink-soft mb-1">Meal</label>
+							<select id="edit-record-solid-meal" bind:value={eMealType} class="w-full px-3 py-2 border border-line rounded-md">
+								<option value="breakfast">Breakfast</option>
+								<option value="lunch">Lunch</option>
+								<option value="dinner">Dinner</option>
+								<option value="snack">Snack</option>
+								<option value="taste">Taste</option>
+							</select>
+						</div>
+						<div>
+							<label for="edit-record-solid-prep" class="block text-sm font-medium text-ink-soft mb-1">Preparation</label>
+							<select id="edit-record-solid-prep" bind:value={ePreparation} class="w-full px-3 py-2 border border-line rounded-md">
+								<option value="">—</option>
+								<option value="puree">Purée</option>
+								<option value="mashed">Mashed</option>
+								<option value="finger_food">Finger food</option>
+								<option value="mixed">Mixed</option>
+							</select>
+						</div>
+					</div>
+					<div>
+						<label class="flex items-center gap-2 text-sm font-medium text-ink-soft">
+							<input type="checkbox" bind:checked={eHasReaction} class="w-4 h-4" /> Reaction logged
+						</label>
+					</div>
+					{#if eHasReaction}
+						<div class="grid grid-cols-2 gap-3">
+							<div>
+								<label for="edit-record-solid-severity" class="block text-sm font-medium text-ink-soft mb-1">Severity</label>
+								<select id="edit-record-solid-severity" bind:value={eReactionSeverity} class="w-full px-3 py-2 border border-line rounded-md">
+									<option value="mild">Mild</option>
+									<option value="moderate">Moderate</option>
+									<option value="severe">Severe</option>
+								</select>
+							</div>
+							<div>
+								<label for="edit-record-solid-onset" class="block text-sm font-medium text-ink-soft mb-1">Onset</label>
+								<select id="edit-record-solid-onset" bind:value={eReactionOnset} class="w-full px-3 py-2 border border-line rounded-md">
+									<option value="minutes">Minutes</option>
+									<option value="within_2h">Within 2 hours</option>
+									<option value="delayed_2h_plus">Delayed (2h+)</option>
+								</select>
+							</div>
+						</div>
+					{/if}
 				{:else if kind === 'journal'}
 					<div>
 						<label for="edit-record-title" class="block text-sm font-medium text-ink-soft mb-1">Title</label>

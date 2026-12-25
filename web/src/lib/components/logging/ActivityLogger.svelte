@@ -9,6 +9,7 @@
 	import MoodLogger from './MoodLogger.svelte';
 	import JournalLogger from './JournalLogger.svelte';
 	import VitalsLogger from './VitalsLogger.svelte';
+	import SolidsLogger from './SolidsLogger.svelte';
 	import { isMilestoneKind } from '$lib/shared';
 
 	/** The one place every log action goes through, whichever page opened it. */
@@ -20,7 +21,7 @@
 
 {#key `${kind}:${memberId}`}
 	{#if kind === 'feeds'}
-		<FeedLogger {familyId} {memberId} on:saved on:error on:notice />
+		<FeedLogger {familyId} {memberId} on:saved on:error on:notice on:solids />
 	{:else if kind === 'pumping'}
 		<PumpLogger {memberId} {members} on:saved on:error on:notice />
 	{:else if kind === 'diapers'}
@@ -31,6 +32,8 @@
 		<GrowthLogger {memberId} on:saved on:error />
 	{:else if kind === 'vitals'}
 		<VitalsLogger {memberId} on:saved on:error />
+	{:else if kind === 'solids'}
+		<SolidsLogger {memberId} on:saved on:error />
 	{:else if isMilestoneKind(kind)}
 		<!-- Every milestone-backed kind renders here. Listing them by hand is what
 		     left medication, vitamins, appointments and grooming with no form at

@@ -912,6 +912,9 @@ async function handleDeleteMember(c: Context<AuthEnv>) {
 		for (const table of EXPORT_TABLES) {
 			await db.execute({ sql: `DELETE FROM ${table} WHERE subject_id = ?`, args: [legacySubjectId] });
 		}
+		// Solid meals and their food items carry the subject too (issue #139).
+		await db.execute({ sql: 'DELETE FROM solid_meal_items WHERE subject_id = ?', args: [legacySubjectId] });
+		await db.execute({ sql: 'DELETE FROM solid_meals WHERE subject_id = ?', args: [legacySubjectId] });
 		await db.execute({ sql: 'DELETE FROM import_log WHERE subject_id = ?', args: [legacySubjectId] });
 		await db.execute({
 			sql: `DELETE FROM reminders WHERE target_type = 'member' AND target_id = ?`,
@@ -1275,6 +1278,29 @@ async function handleExportFamily(c: Context<AuthEnv>) {
 		args: [NAMESPACE_HOUSEHOLD_ID],
 	})).rows.map((r) => ({ id: Number(r?.id), name: r?.name, brand: r?.brand }));
 
+	const customFoods = (await db.execute({
+		sql: 'SELECT id, name, food_group, allergens, iron_rich, notes, created_at FROM custom_foods ORDER BY name',
+		args: [],
+	})).rows.map((r) => ({
+		id: Number(r?.id),
+		name: r?.name,
+		foodGroup: r?.food_group,
+		allergens: parseJson<string[]>(r?.allergens, []),
+		ironRich: Number(r?.iron_rich ?? 0) === 1,
+		notes: r?.notes ?? null,
+		createdAt: r?.created_at,
+	}));
+
+	const solidMeals = (await db.execute({
+		sql: 'SELECT * FROM solid_meals ORDER BY eaten_at ASC',
+		args: [],
+	})).rows.map((r) => ({ ...r }));
+
+	const solidMealItems = (await db.execute({
+		sql: 'SELECT * FROM solid_meal_items ORDER BY id ASC',
+		args: [],
+	})).rows.map((r) => ({ ...r }));
+
 	const registry = await ensureRegistry();
 	const registryRes = await registry.execute({
 		sql: 'SELECT family_id, name, family_code, status FROM families WHERE family_id = ? LIMIT 1',
@@ -1282,7 +1308,7 @@ async function handleExportFamily(c: Context<AuthEnv>) {
 	});
 	const family = registryRes.rows[0] || null;
 
-	const exportData: { app: string; exportedAt: string; family: any; members: any[]; formulas: any[]; records: Record<string, unknown>; settings?: any; invitations?: any[] } = {
+	const exportData: { app: string; exportedAt: string; family: any; members: any[]; formulas: any[]; customFoods: any[]; solidMeals: any[]; solidMealItems: any[]; records: Record<string, unknown>; settings?: any; invitations?: any[] } = {
 		app: 'CribTracker',
 		exportedAt: new Date().toISOString(),
 		family: family
@@ -1290,6 +1316,9 @@ async function handleExportFamily(c: Context<AuthEnv>) {
 			: null,
 		members,
 		formulas,
+		customFoods,
+		solidMeals,
+		solidMealItems,
 		records: {},
 	};
 	const trackedIds = members
@@ -1423,6 +1452,59 @@ async function handleRestoreFamily(c: Context<AuthEnv>) {
 		formulasAdded++;
 	}
 
+	// Custom foods (household), remapped by name so restore is idempotent.
+	const customFoodIdMap: Record<number, number> = {};
+	let customFoodsAdded = 0;
+	for (const f of Array.isArray(body.customFoods) ? body.customFoods : []) {
+		const oldId = Number(f.id);
+		const dup = await db.execute({
+			sql: 'SELECT id FROM custom_foods WHERE name = ? COLLATE NOCASE LIMIT 1',
+			args: [f.name],
+		});
+		if (dup.rows.length > 0) {
+			customFoodIdMap[oldId] = Number((dup.rows[0] as any)?.id);
+			continue;
+		}
+		const ins = await db.execute({
+			sql: `INSERT INTO custom_foods (household_id, name, food_group, allergens, iron_rich, notes, created_at)
+			      VALUES (1, ?, ?, ?, ?, ?, ?)`,
+			args: [f.name, f.foodGroup ?? 'other', JSON.stringify(f.allergens ?? []), f.ironRich ? 1 : 0, f.notes ?? null, f.createdAt ?? isoNow()],
+		});
+		customFoodIdMap[oldId] = Number(ins.lastInsertRowid);
+		customFoodsAdded++;
+	}
+
+	// Solid meals, restored after the records loop (items need their meal ids).
+	const mealIdMap: Record<number, number> = {};
+	let solidMealsAdded = 0;
+	const solidMeals = Array.isArray(body.solidMeals) ? body.solidMeals : [];
+	for (const m of solidMeals) {
+		const oldId = Number(m.id);
+		const oldSubject = Number(m?.subject_id);
+		const subjectId = memberIdMap[oldSubject] ?? oldSubject;
+		const ins = await db.execute({
+			sql: `INSERT INTO solid_meals (subject_id, eaten_at, meal_type, preparation, has_reaction, reaction_severity, reaction_symptoms, reaction_onset, notes, created_by, created_at)
+			      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			args: [subjectId, m.eaten_at, m.meal_type ?? 'taste', m.preparation ?? null, Number(m.has_reaction ?? 0), m.reaction_severity ?? null, m.reaction_symptoms ?? null, m.reaction_onset ?? null, m.notes ?? null, m.created_by ?? userId, m.created_at ?? isoNow()],
+		});
+		mealIdMap[oldId] = Number(ins.lastInsertRowid);
+		solidMealsAdded++;
+	}
+	let solidMealItemsAdded = 0;
+	for (const it of Array.isArray(body.solidMealItems) ? body.solidMealItems : []) {
+		const mealId = mealIdMap[Number(it?.meal_id)];
+		if (!mealId) continue;
+		const oldSubject = Number(it?.subject_id);
+		const subjectId = memberIdMap[oldSubject] ?? oldSubject;
+		const customFoodId = it?.custom_food_id != null ? (customFoodIdMap[Number(it.custom_food_id)] ?? null) : null;
+		await db.execute({
+			sql: `INSERT INTO solid_meal_items (meal_id, subject_id, food_code, custom_food_id, food_name, food_group, allergens, iron_rich, response, suspect_allergen)
+			      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			args: [mealId, subjectId, it.food_code ?? null, customFoodId, it.food_name, it.food_group ?? 'other', it.allergens ?? '[]', Number(it.iron_rich ?? 0), it.response ?? 'neutral', Number(it.suspect_allergen ?? 0)],
+		});
+		solidMealItemsAdded++;
+	}
+
 	const records = (body.records ?? {}) as Record<string, any[]>;
 	const recordCounts: Record<string, number> = {};
 	for (const table of Object.keys(records)) {
@@ -1513,6 +1595,9 @@ await db.execute({ sql: `INSERT INTO feedings (subject_id, start_time, end_time,
 		message: 'Family restored',
 		membersAdded,
 		formulasAdded,
+		customFoodsAdded,
+		solidMealsAdded,
+		solidMealItemsAdded,
 		recordCounts,
 	});
 }

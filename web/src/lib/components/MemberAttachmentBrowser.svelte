@@ -10,7 +10,7 @@
 	import { attachmentsAPI } from '$lib/api/attachments';
 	import {
 		feedingAPI, diaperAPI, sleepAPI, growthAPI, milestoneAPI,
-		vaccinationAPI, moodAPI, journalAPI, vitalsAPI,
+		vaccinationAPI, moodAPI, journalAPI, vitalsAPI, solidsAPI,
 	} from '$lib/api/records';
 	import type { AttachmentMeta } from '$lib/api/types';
 	import { CATEGORIES } from '$lib/shared';
@@ -87,6 +87,7 @@
 			case 'mood': return 'Mood';
 			case 'journal': return 'Journal';
 			case 'vital': return 'Vital';
+			case 'solid_meal': return 'Solid meal';
 			case 'subject': return 'Profile';
 			default: return refType;
 		}
@@ -209,6 +210,7 @@
 			case 'mood': return (await moodAPI.getById(id)).data.mood ?? null;
 			case 'journal': return (await journalAPI.getById(id)).data.entry ?? null;
 			case 'vital': return (await vitalsAPI.getById(id)).data.vital ?? null;
+			case 'solid': return (await solidsAPI.getById(id)).data.meal ?? null;
 			default: return null;
 		}
 	}

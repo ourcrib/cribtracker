@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
-	import { Milk, Baby, Moon, Syringe, TrendingUp, Pill, Apple, Scissors, Calendar, CalendarClock, Stethoscope, Award, Repeat2, Settings2, HeartPulse } from 'lucide-svelte';
+	import { Milk, Baby, Moon, Syringe, TrendingUp, Pill, Apple, Scissors, Calendar, CalendarClock, Stethoscope, Award, Repeat2, Settings2, HeartPulse, Utensils } from 'lucide-svelte';
 	import { formatAge, formatElapsed, formatRelative, formatTime, formatUpcoming } from '$lib/logging/format';
 	import { formatGrowthHeadline } from '$lib/growth/units';
 
@@ -16,6 +16,8 @@
 	 *  rather than fetched twice. Vitals are their own table, not a milestone
 	 *  kind, so the health summary does not carry them. */
 	export let latestVital: any = null;
+	/** The member's most recent solid meal, passed down with the loaded lists. */
+	export let latestSolid: any = null;
 
 	const dispatch = createEventDispatcher<{ log: { kind: string }; saveTiles: { tiles: string[] | null } }>();
 
@@ -57,10 +59,14 @@
 		return r?.created_by_name || r?.createdByName || '';
 	}
 
+	function solidFoodNames(s: any): string {
+		return (s?.items ?? []).map((i: any) => i.name).join(', ');
+	}
+
 	let showPicker = false;
 	/** What is next is not a tracked category, so it is always available; the
 	 * category tiles below it follow the member like the Quick Actions do. */
-	$: available = ['upcoming', 'growth', 'feeds', 'pumping', 'diapers', 'sleep', 'vaccines', 'medication', 'vitamins', 'vitals', 'grooming', 'appointments', 'medical', 'milestones', 'firsts', 'routines'].filter((id) => id === 'upcoming' || has(id));
+	$: available = ['upcoming', 'growth', 'feeds', 'pumping', 'diapers', 'sleep', 'vaccines', 'medication', 'vitamins', 'vitals', 'solids', 'grooming', 'appointments', 'medical', 'milestones', 'firsts', 'routines'].filter((id) => id === 'upcoming' || has(id));
 	/** What to render, in order: the saved order, else everything tracked. */
 	$: orderedTiles = tiles && tiles.length ? tiles.filter((t) => available.includes(t)) : available;
 	$: selection = tiles && tiles.length ? tiles.filter((t) => available.includes(t)) : available.slice();
@@ -69,7 +75,7 @@
 		upcoming: 'Upcoming',
 		growth: 'Growth', feeds: 'Feeds', pumping: 'Pumping', diapers: 'Diapers',
 		sleep: 'Sleep', vaccines: 'Vaccinations', medication: 'Medication',
-		vitamins: 'Vitamins', vitals: 'Vitals', grooming: 'Grooming', appointments: 'Appointments',
+		vitamins: 'Vitamins', vitals: 'Vitals', solids: 'Solids', grooming: 'Grooming', appointments: 'Appointments',
 		medical: 'Medical', milestones: 'Milestones', firsts: 'Firsts', routines: 'Routines',
 	};
 
@@ -246,6 +252,17 @@
 				<p class="text-2xl font-display font-bold tracking-tight tabular-nums text-ink">{v ? (v.systolic != null && v.diastolic != null ? `${v.systolic}/${v.diastolic}` : v.value) : '—'}</p>
 				<p class="text-xs text-ink-soft mt-1">{v ? ago(v.recordedAt) : ''}</p>
 				<p class="text-sm text-ink-soft mt-0.5">{v ? `${v.kind}${v.unit ? ` · ${v.unit}` : ''}` : 'no vitals recorded'}</p>
+			</button>
+		{:else if t === 'solids'}
+			{@const s = latestSolid ?? summary?.latestSolid ?? null}
+			<button type="button" on:click={() => dispatch('log', { kind: 'solids' })} class="text-left bg-surface rounded-2xl shadow-card border border-line-soft/70 p-4 hover:shadow-soft hover:border-accent/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-[0.98] transition">
+				<div class="flex items-center gap-2 mb-2.5">
+					<span class="w-8 h-8 rounded-xl bg-ok text-ok-text flex items-center justify-center shrink-0" aria-hidden="true"><Utensils class="w-4 h-4" /></span>
+					<p class="text-xs text-ink-soft font-semibold">Last solids</p>
+				</div>
+				<p class="text-2xl font-display font-bold tracking-tight tabular-nums text-ink">{s ? ago(s.eatenAt || s.eaten_at) : '—'}</p>
+				<p class="text-xs text-ink-soft mt-1">{s ? clock(s.eatenAt || s.eaten_at) : ''}</p>
+				<p class="text-sm text-ink-soft mt-0.5 truncate">{s ? (solidFoodNames(s) || s.foods || s.mealType || s.meal_type) : 'no solids recorded'}</p>
 			</button>
 		{:else if t === 'vitamins'}
 			{@const m = latestByKind.vitamins}

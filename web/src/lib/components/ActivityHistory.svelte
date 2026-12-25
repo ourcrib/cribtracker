@@ -2,7 +2,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import {
 		feedingAPI, diaperAPI, sleepAPI, growthAPI, milestoneAPI,
-		vaccinationAPI, moodAPI, journalAPI, vitalsAPI,
+		vaccinationAPI, moodAPI, journalAPI, vitalsAPI, solidsAPI,
 	} from '$lib/api/records';
 	import { attachmentsAPI } from '$lib/api/attachments';
 	import type { AttachmentMeta } from '$lib/api/types';
@@ -15,7 +15,7 @@
 	import { breastDetail } from '$lib/breast';
 	import {
 		Milk, Baby, Moon, TrendingUp, Star, Trophy, Stethoscope, Syringe,
-		Smile, Book, Calendar, PenLine, Trash2, ListFilter, Check, HeartPulse,
+		Smile, Book, Calendar, PenLine, Trash2, ListFilter, Check, HeartPulse, Utensils,
 	} from 'lucide-svelte';
 
 	// The member whose rows these are, so their attachments can be fetched in
@@ -33,6 +33,8 @@
 	export let journalEntries: any[] = [];
 	// Vitals are a typed list of their own (camelCase rows), like moods.
 	export let vitals: any[] = [];
+	// Solid meals are a typed list of their own (camelCase rows), like vitals.
+	export let solidMeals: any[] = [];
 	// Categories enabled for the member — controls the filter pills.
 	export let activeCategories: string[] = [];
 	// Server-side row counts per list, so the component can tell "there is more
@@ -67,13 +69,13 @@
 		milestones: 'milestones', firsts: 'milestones',
 		routines: 'milestones', medical: 'milestones',
 		vaccines: 'vaccinations', moods: 'moods', journal: 'journalEntries',
-		vitals: 'vitals',
+		vitals: 'vitals', solids: 'solidMeals',
 	};
 
 	const KIND_ICON: Record<string, any> = {
 		feeds: Milk, pumping: Milk, diapers: Baby, sleep: Moon, growth: TrendingUp,
 		milestones: Trophy, firsts: Star, routines: Calendar, medical: Stethoscope,
-		vaccines: Syringe, moods: Smile, journal: Book, vitals: HeartPulse,
+		vaccines: Syringe, moods: Smile, journal: Book, vitals: HeartPulse, solids: Utensils,
 	};
 
 	// Empty selection means "no filter". A multi-select beats the old row of
@@ -89,6 +91,7 @@
 	function rowTime(r: any): string {
 		return r.start_time || r.change_time || r.measurement_date || r.achieved_date
 			|| r.date_given || r.recorded_at || r.recordedAt || r.entry_date || r.entryDate
+			|| r.eaten_at || r.eatenAt
 			|| r.created_at || r.createdAt || '';
 	}
 
@@ -117,6 +120,7 @@
 		...moods.map((r) => tag('mood', 'moods', r)),
 		...journalEntries.map((r) => tag('journal', 'journal', r)),
 		...vitals.map((r) => tag('vital', 'vitals', r)),
+		...solidMeals.map((r) => tag('solid', 'solids', r)),
 	].sort((a, b) => new Date(b._when || 0).getTime() - new Date(a._when || 0).getTime());
 
 	/** Map a merged row's _kind to the attachment refType. */
@@ -132,6 +136,7 @@
 			case 'mood': return 'mood';
 			case 'journal': return 'journal';
 			case 'vital': return 'vital';
+			case 'solid': return 'solid_meal';
 			default: return '';
 		}
 	}
@@ -220,7 +225,7 @@
 	$: serverTotal = Object.values(totals).reduce((a, b) => a + (b ?? 0), 0);
 	$: loadedTotal = feedings.length + diapers.length + sleeps.length + growths.length
 		+ milestones.length + vaccinations.length + moods.length + journalEntries.length
-		+ vitals.length;
+		+ vitals.length + solidMeals.length;
 	// With no filter the whole feed is one pool. Once categories are selected,
 	// only their backing lists can grow — the page appends by list offset, so
 	// asking the global totals would offer a button that fetches nothing.
@@ -309,6 +314,7 @@
 			case 'moods': return moods.length;
 			case 'journalEntries': return journalEntries.length;
 			case 'vitals': return vitals.length;
+			case 'solidMeals': return solidMeals.length;
 			default: return 0;
 		}
 	}
@@ -371,6 +377,12 @@
 				return String(r.kind || '—');
 			}
 			case 'mood': return r.mood || '—';
+			case 'solid': {
+				const names = (r.items ?? []).map((i: any) => i.name).join(', ');
+				const bits = [names || r.mealType];
+				if (r.hasReaction) bits.push('reaction');
+				return bits.filter(Boolean).join(' · ') || '—';
+			}
 			case 'journal': return r.title || (r.body ? String(r.body).slice(0, 60) : '—');
 			default: return '—';
 		}
@@ -399,6 +411,7 @@
 			else if (r._kind === 'mood') await moodAPI.delete(Number(r.id));
 			else if (r._kind === 'journal') await journalAPI.delete(Number(r.id));
 			else if (r._kind === 'vital') await vitalsAPI.delete(Number(r.id));
+			else if (r._kind === 'solid') await solidsAPI.delete(Number(r.id));
 			dispatch('refresh');
 		} catch (err: any) {
 			alert(err.response?.data?.error || 'Failed to delete record.');
