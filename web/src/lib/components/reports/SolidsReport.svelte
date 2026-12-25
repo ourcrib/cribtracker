@@ -23,6 +23,14 @@
 	let filter: SolidsFilter = 'all';
 	let query = '';
 
+	// Reload when the member changes (the page also keys the component, but this
+	// keeps the component correct if it is ever reused without a key).
+	let lastMemberId: number | null = null;
+	$: if (memberId !== lastMemberId) {
+		lastMemberId = memberId;
+		void load();
+	}
+
 	onMount(load);
 
 	async function load() {

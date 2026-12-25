@@ -38,10 +38,15 @@
 
 	// The member the solids report is scoped to. Defaults to ?memberId= if valid,
 	// else the first member who tracks solids, else members[0].
-	$: solidsMembers = members.filter((m) => m.type === 'child' && m.categories.includes('solids'));
+	$: childMembers = members.filter((m) => m.type === 'child');
+	$: solidsMembers = childMembers.filter((m) => m.categories.includes('solids'));
+	// The picker and the default must agree: when no child tracks solids yet
+	// (e.g. a meal logged via Feeds → Solids before the category was enabled),
+	// fall back to any child, then any member, so the select is never empty.
+	$: pickerMembers = solidsMembers.length ? solidsMembers : (childMembers.length ? childMembers : members);
 	$: solidsMemberId = (() => {
-		if (memberId && solidsMembers.some((m) => m.id === memberId)) return memberId;
-		return solidsMembers[0]?.id ?? members[0]?.id ?? null;
+		if (memberId && pickerMembers.some((m) => m.id === memberId)) return memberId;
+		return pickerMembers[0]?.id ?? null;
 	})();
 
 	// A preset day count, or 'custom' with an explicit from/to range.
@@ -276,7 +281,7 @@
 				<label class="flex items-center gap-2 text-sm text-ink-soft">
 					<span>For</span>
 					<select class="px-3 py-2 border border-line rounded-md bg-surface text-ink text-sm" on:change={onMember}>
-						{#each solidsMembers as m (m.id)}
+						{#each pickerMembers as m (m.id)}
 							<option value={m.id} selected={solidsMemberId === m.id}>{m.name}</option>
 						{/each}
 					</select>
@@ -286,7 +291,9 @@
 
 		{#if mode === 'solids'}
 			{#if solidsMemberId}
-				<SolidsReport memberId={solidsMemberId} />
+				{#key solidsMemberId}
+					<SolidsReport memberId={solidsMemberId} />
+				{/key}
 			{:else}
 				<p class="text-sm text-ink-soft">Add a child who tracks solids to see this report.</p>
 			{/if}
