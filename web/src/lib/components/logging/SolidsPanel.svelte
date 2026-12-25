@@ -1,9 +1,15 @@
 <script lang="ts">
-	import { createEventDispatcher, onMount } from 'svelte';
+	import { createEventDispatcher } from 'svelte';
 	import { solidsAPI } from '$lib/api/records';
+	import { attachmentsAPI } from '$lib/api/attachments';
 	import { MAJOR_ALLERGENS, majorAllergenLabel } from '$lib/solids/allergens';
+	import { prefillSolid } from '$lib/solids/prefill';
+	import AttachmentPreview from '$lib/components/AttachmentPreview.svelte';
+	import type { AttachmentMeta } from '$lib/api/types';
 
 	export let memberId: number;
+	/** The loaded meal list length, so the panel refreshes after a log/delete. */
+	export let mealCount = 0;
 
 	const dispatch = createEventDispatcher<{ log: { kind: string }; changed: void }>();
 
@@ -14,10 +20,30 @@
 	let loaded = false;
 	let guideQuery = '';
 	let guideFilter = 'all';
+	let ageBand: '6m' | '9m' | '12m' = '6m';
+	let expandedFood: string | null = null;
 
-	onMount(async () => {
-		await refresh();
-	});
+	// Custom food creation
+	let showCustomForm = false;
+	let customName = '';
+	let customGroup = 'other';
+	let customAllergens: string[] = [];
+	let customIronRich = false;
+	let customBusy = false;
+
+	// Reaction attachments, keyed by meal id.
+	let reactionAttachments: Record<number, AttachmentMeta[]> = {};
+
+	// Refresh whenever the member or the meal list changes, so a log/delete or a
+	// member switch re-derives the summary instead of showing stale numbers.
+	let lastKey = '';
+	$: {
+		const key = `${memberId}:${mealCount}`;
+		if (key !== lastKey) {
+			lastKey = key;
+			void refresh();
+		}
+	}
 
 	async function refresh() {
 		try {
@@ -28,9 +54,24 @@
 			summary = s.data.summary;
 			catalog = c.data;
 			loaded = true;
+			await loadReactionAttachments();
 		} catch {
 			/* panel degrades to empty */
 		}
+	}
+
+	async function loadReactionAttachments() {
+		const reactions = summary?.reactions ?? [];
+		const next: Record<number, AttachmentMeta[]> = {};
+		await Promise.all(reactions.map(async (r: any) => {
+			try {
+				const res = await attachmentsAPI.list('solid_meal', r.id);
+				next[r.id] = res.data.attachments ?? [];
+			} catch {
+				next[r.id] = [];
+			}
+		}));
+		reactionAttachments = next;
 	}
 
 	$: progress = summary?.progress ?? { triedCount: 0, goal: 100, byGroup: {}, ironRichMealsLast7d: 0, totalMeals: 0 };
@@ -76,11 +117,51 @@
 	}
 
 	function logFood(f: any) {
+		prefillSolid({
+			code: f.code,
+			customFoodId: f.customFoodId,
+			name: f.name,
+			foodGroup: f.group ?? f.foodGroup ?? 'other',
+			allergens: f.allergens ?? [],
+			ironRich: !!f.ironRich,
+		});
 		dispatch('log', { kind: 'solids' });
 	}
 
 	function itemNames(r: any): string {
 		return (r.items ?? []).map((i: any) => i.name).join(', ');
+	}
+
+	function servingFor(f: any): { mash: string; finger?: string } | null {
+		return f.serving?.[ageBand] ?? null;
+	}
+
+	function toggleCustomAllergen(a: string) {
+		customAllergens = customAllergens.includes(a)
+			? customAllergens.filter((x) => x !== a)
+			: [...customAllergens, a];
+	}
+
+	async function saveCustomFood() {
+		if (!customName.trim()) return;
+		customBusy = true;
+		try {
+			await solidsAPI.createFood({
+				name: customName.trim(),
+				foodGroup: customGroup,
+				allergens: customAllergens,
+				ironRich: customIronRich,
+			});
+			customName = '';
+			customAllergens = [];
+			customIronRich = false;
+			showCustomForm = false;
+			await refresh();
+		} catch {
+			/* toast handled by caller if needed */
+		} finally {
+			customBusy = false;
+		}
 	}
 </script>
 
@@ -168,7 +249,16 @@
 						<div class="rounded-lg border border-danger-line bg-surface p-3">
 							<p class="text-sm font-semibold text-danger-text">{r.severity} · {r.onset}</p>
 							<p class="text-xs text-ink-soft">{itemNames(r)}</p>
+							<p class="text-xs text-ink-soft mt-1">{new Date(r.eatenAt).toLocaleString()}</p>
 							{#if r.symptoms?.length}<p class="text-xs text-ink-soft mt-1">{r.symptoms.join(', ')}</p>{/if}
+							{#if r.notes}<p class="text-xs text-ink-soft mt-1">{r.notes}</p>{/if}
+							{#if (reactionAttachments[r.id] ?? []).length}
+								<div class="mt-2 flex flex-wrap gap-1.5">
+									{#each reactionAttachments[r.id] as a (a.id)}
+										<AttachmentPreview attachment={a} variant="thumb" attachments={reactionAttachments[r.id]} />
+									{/each}
+								</div>
+							{/if}
 						</div>
 					{/each}
 				</div>
@@ -195,8 +285,56 @@
 				<option value="other">Other</option>
 			</select>
 		</div>
+
+		<!-- Add a household custom food -->
+		<div class="mb-3">
+			<button type="button" on:click={() => (showCustomForm = !showCustomForm)} class="h-9 px-3 rounded-md bg-surface2 text-ink-soft text-sm font-semibold hover:text-ink">+ Add a custom food</button>
+			{#if showCustomForm}
+				<div class="mt-2 bg-surface2 rounded-lg p-3 space-y-3">
+					<div>
+						<label for="custom-food-name" class="block text-sm font-medium text-ink-soft mb-1">Name</label>
+						<input id="custom-food-name" type="text" bind:value={customName} class="w-full h-11 px-3 border border-line rounded-md bg-surface text-ink" placeholder="Grandma's lentil stew" />
+					</div>
+					<div>
+						<label for="custom-food-group" class="block text-sm font-medium text-ink-soft mb-1">Food group</label>
+						<select id="custom-food-group" bind:value={customGroup} class="w-full px-3 py-2 border border-line rounded-md bg-surface text-ink">
+							<option value="fruit">Fruit</option>
+							<option value="vegetable">Vegetable</option>
+							<option value="grain">Grain</option>
+							<option value="protein">Protein</option>
+							<option value="dairy">Dairy</option>
+							<option value="legume">Legume</option>
+							<option value="nut_seed">Nut &amp; seed</option>
+							<option value="herb_spice">Herb &amp; spice</option>
+							<option value="other">Other</option>
+						</select>
+					</div>
+					<div>
+						<div class="block text-sm font-medium text-ink-soft mb-1">Allergens</div>
+						<div class="flex flex-wrap gap-2">
+							{#each MAJOR_ALLERGENS as a}
+								<button type="button" on:click={() => toggleCustomAllergen(a)} class="h-9 px-3 rounded-full text-xs font-semibold {customAllergens.includes(a) ? 'bg-accent text-on-accent' : 'bg-surface text-ink-soft border border-line-soft'}">{majorAllergenLabel(a)}</button>
+							{/each}
+						</div>
+					</div>
+					<label class="flex items-center gap-2 text-sm font-medium text-ink-soft">
+						<input type="checkbox" bind:checked={customIronRich} class="w-4 h-4" /> Iron-rich
+					</label>
+					<button type="button" on:click={saveCustomFood} disabled={customBusy || !customName.trim()} class="h-11 w-full rounded-md bg-primary text-on-primary text-sm font-semibold disabled:opacity-50">{customBusy ? 'Saving…' : 'Save food'}</button>
+				</div>
+			{/if}
+		</div>
+
+		<!-- Age band toggle for serving guidance -->
+		<div class="flex bg-surface2 rounded-md p-1 mb-3 w-fit">
+			<button type="button" on:click={() => (ageBand = '6m')} class="{ageBand === '6m' ? 'bg-surface text-ink shadow-sm' : 'text-ink-soft hover:text-ink'} h-9 px-3 rounded-md text-sm font-semibold">6+ mo</button>
+			<button type="button" on:click={() => (ageBand = '9m')} class="{ageBand === '9m' ? 'bg-surface text-ink shadow-sm' : 'text-ink-soft hover:text-ink'} h-9 px-3 rounded-md text-sm font-semibold">9+ mo</button>
+			<button type="button" on:click={() => (ageBand = '12m')} class="{ageBand === '12m' ? 'bg-surface text-ink shadow-sm' : 'text-ink-soft hover:text-ink'} h-9 px-3 rounded-md text-sm font-semibold">12+ mo</button>
+		</div>
+
 		<div class="space-y-2">
 			{#each guideResults as f (f.code ?? f.customFoodId ?? f.name)}
+				{@const serving = servingFor(f)}
 				<div class="rounded-lg border border-line-soft p-3">
 					<div class="flex items-center justify-between gap-2">
 						<p class="text-sm font-semibold text-ink">{f.name}</p>
@@ -207,6 +345,12 @@
 					</div>
 					<p class="text-xs text-ink-soft mt-1">{f.group} · from {f.minAgeMonths ?? 6} months</p>
 					{#if f.safetyWarning}<p class="text-xs text-danger-text mt-1">{f.safetyWarning}</p>{/if}
+					{#if serving}
+						<div class="mt-2 text-xs text-ink-soft space-y-1">
+							<p><span class="font-semibold text-ink">Purée / mash:</span> {serving.mash}</p>
+							{#if serving.finger}<p><span class="font-semibold text-ink">Finger food:</span> {serving.finger}</p>{/if}
+						</div>
+					{/if}
 					<button type="button" on:click={() => logFood(f)} class="mt-2 h-11 w-full rounded-md bg-primary text-on-primary text-sm font-semibold">Log this food</button>
 				</div>
 			{/each}

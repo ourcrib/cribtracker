@@ -5,7 +5,8 @@
 	import { localInputToIso, toLocalInput } from '$lib/logging/format';
 	import { apiError } from '$lib/logging/recent';
 	import { enqueueRecord } from '$lib/logging/outbox';
-	import { MAJOR_ALLERGENS } from '$lib/solids/allergens';
+	import { allergenSpacingNotice, type AllergenState } from '$lib/solids/allergens';
+	import { consumeSolidPrefill } from '$lib/solids/prefill';
 
 	export let memberId: number;
 
@@ -43,6 +44,7 @@
 	let foods: Food[] = [];
 	let customFoods: Food[] = [];
 	let loaded = false;
+	let allergenStates: AllergenState[] = [];
 	let query = '';
 	let searchOpen = false;
 	let plate: PlateItem[] = [];
@@ -62,10 +64,19 @@
 
 	onMount(async () => {
 		when = toLocalInput();
+		// A food pre-seeded from the Guide ("Log this food") lands on the plate
+		// before the user types anything.
+		const prefill = consumeSolidPrefill();
+		if (prefill) {
+			plate = [{ food: prefill, response: 'neutral' }];
+		}
 		try {
-			const res = await solidsAPI.catalog();
-			foods = (res.data.foods ?? []).map((f: any) => ({ ...f }));
-			customFoods = (res.data.customFoods ?? []).map((f: any) => ({
+			const [cat, sum] = await Promise.all([
+				solidsAPI.catalog(),
+				solidsAPI.summary(memberId).catch(() => null),
+			]);
+			foods = (cat.data.foods ?? []).map((f: any) => ({ ...f }));
+			customFoods = (cat.data.customFoods ?? []).map((f: any) => ({
 				code: undefined,
 				customFoodId: f.id,
 				name: f.name,
@@ -74,6 +85,7 @@
 				ironRich: f.ironRich,
 				custom: true,
 			}));
+			allergenStates = sum?.data?.summary?.allergens ?? [];
 			loaded = true;
 		} catch {
 			// Catalog failure is not worth a toast; the logger still works with a
@@ -123,15 +135,10 @@
 	// ── Allergen spacing heads-up (calm, non-blocking) ──────────────────────
 	// A brand-new major allergen logged while another is still in its 72-hour
 	// watch window, or two unintroduced allergens on one plate, deserves a note
-	// — never a block.
+	// — never a block. The decision is the pure helper in $lib/solids/allergens,
+	// fed the child's real allergen state so a cleared food never false-positives.
 	$: plateAllergens = [...new Set(plate.flatMap((p) => p.food.allergens ?? []))];
-	$: newAllergens = plateAllergens.filter((a) => MAJOR_ALLERGENS.includes(a as any));
-	$: spacingNotice = (() => {
-		if (newAllergens.length >= 2) {
-			return 'Two unintroduced major allergens on one plate — if a reaction shows, it will be harder to know which food. Spacing new allergens 2–3 days apart makes any reaction easy to trace.';
-		}
-		return null;
-	})();
+	$: spacingNotice = allergenSpacingNotice(plateAllergens, allergenStates);
 
 	function validate(): string | null {
 		if (plate.length === 0) return 'Add at least one food to the plate.';
@@ -233,9 +240,9 @@
 							{#if p.food.allergens?.length}<p class="text-xs text-ink-soft">{p.food.allergens.join(', ')}</p>{/if}
 						</div>
 						{#if hasReaction && plate.length > 1}
-							<button type="button" on:click={() => (suspectIndex = suspectIndex === i ? null : i)} class="h-8 px-2 rounded-md text-xs font-semibold {suspectIndex === i ? 'bg-danger text-danger-text' : 'bg-surface text-ink-soft border border-line-soft'}">Suspect</button>
+							<button type="button" on:click={() => (suspectIndex = suspectIndex === i ? null : i)} class="h-9 px-2.5 rounded-md text-xs font-semibold {suspectIndex === i ? 'bg-danger text-danger-text' : 'bg-surface text-ink-soft border border-line-soft'}">Suspect</button>
 						{/if}
-						<button type="button" on:click={() => removeAt(i)} class="p-1 text-ink-soft hover:text-danger-text" aria-label="Remove">{'×'}</button>
+						<button type="button" on:click={() => removeAt(i)} class="h-9 w-9 inline-flex items-center justify-center text-ink-soft hover:text-danger-text" aria-label="Remove">{'×'}</button>
 					</div>
 					<div class="flex rounded-md overflow-hidden border border-line-soft">
 						<button type="button" on:click={() => setResponse(i, 'liked')} class="flex-1 h-9 text-xs font-semibold {p.response === 'liked' ? 'bg-ok text-ok-text' : 'bg-surface text-ink-soft'}">Liked</button>

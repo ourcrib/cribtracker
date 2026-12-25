@@ -67,7 +67,7 @@
      solids gets it. -->
 {#if memberId !== null && activeCategories.includes('solids')}
 	<div class="mb-6">
-		<SolidsPanel {memberId} on:log={(e) => dispatch('log', e.detail)} on:changed={() => dispatch('refresh')} />
+		<SolidsPanel {memberId} mealCount={solidMeals.length} on:log={(e) => dispatch('log', e.detail)} on:changed={() => dispatch('refresh')} />
 	</div>
 {/if}
 

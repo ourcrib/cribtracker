@@ -59,6 +59,10 @@
 		return r?.created_by_name || r?.createdByName || '';
 	}
 
+	function solidFoodNames(s: any): string {
+		return (s?.items ?? []).map((i: any) => i.name).join(', ');
+	}
+
 	let showPicker = false;
 	/** What is next is not a tracked category, so it is always available; the
 	 * category tiles below it follow the member like the Quick Actions do. */
@@ -250,15 +254,15 @@
 				<p class="text-sm text-ink-soft mt-0.5">{v ? `${v.kind}${v.unit ? ` · ${v.unit}` : ''}` : 'no vitals recorded'}</p>
 			</button>
 		{:else if t === 'solids'}
-			{@const s = latestSolid}
+			{@const s = latestSolid ?? summary?.latestSolid ?? null}
 			<button type="button" on:click={() => dispatch('log', { kind: 'solids' })} class="text-left bg-surface rounded-2xl shadow-card border border-line-soft/70 p-4 hover:shadow-soft hover:border-accent/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-[0.98] transition">
 				<div class="flex items-center gap-2 mb-2.5">
 					<span class="w-8 h-8 rounded-xl bg-ok text-ok-text flex items-center justify-center shrink-0" aria-hidden="true"><Utensils class="w-4 h-4" /></span>
 					<p class="text-xs text-ink-soft font-semibold">Last solids</p>
 				</div>
-				<p class="text-2xl font-display font-bold tracking-tight tabular-nums text-ink">{s ? ago(s.eaten_at) : '—'}</p>
-				<p class="text-xs text-ink-soft mt-1">{s ? clock(s.eaten_at) : ''}</p>
-				<p class="text-sm text-ink-soft mt-0.5 truncate">{s ? (s.foods || s.meal_type) : 'no solids recorded'}</p>
+				<p class="text-2xl font-display font-bold tracking-tight tabular-nums text-ink">{s ? ago(s.eatenAt || s.eaten_at) : '—'}</p>
+				<p class="text-xs text-ink-soft mt-1">{s ? clock(s.eatenAt || s.eaten_at) : ''}</p>
+				<p class="text-sm text-ink-soft mt-0.5 truncate">{s ? (solidFoodNames(s) || s.foods || s.mealType || s.meal_type) : 'no solids recorded'}</p>
 			</button>
 		{:else if t === 'vitamins'}
 			{@const m = latestByKind.vitamins}

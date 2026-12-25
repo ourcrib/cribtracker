@@ -14,9 +14,16 @@
 
 	// The FeedLogger's 4th "Solids" card steers the same drawer to the solids
 	// form without a second dialog primitive. A local override keeps the parent's
-	// `kind` untouched; it resets whenever the parent opens a different kind.
+	// `kind` untouched; it resets only when the parent opens a different kind.
+	// Tracking the last *prop* value (not the override) is what lets steerSolids
+	// hold: `kind` stays 'feeds' while `activeKind` becomes 'solids', so a naive
+	// `if (kind !== activeKind)` would immediately snap it back.
 	let activeKind = kind;
-	$: if (kind !== activeKind) activeKind = kind;
+	let lastPropKind = kind;
+	$: if (kind !== lastPropKind) {
+		lastPropKind = kind;
+		activeKind = kind;
+	}
 
 	$: label = CATEGORIES.find((c) => c.id === activeKind)?.label || 'Activity';
 
