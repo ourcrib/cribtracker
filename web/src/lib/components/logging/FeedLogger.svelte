@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { browser } from '$app/environment';
-	import { Heart, Baby, Infinity as InfinityIcon, PenLine, Timer, RotateCcw, ChevronLeft } from 'lucide-svelte';
+	import { Heart, Baby, Infinity as InfinityIcon, PenLine, Timer, RotateCcw, ChevronLeft, Utensils } from 'lucide-svelte';
 	import { feedingAPI } from '$lib/api/records';
 	import { claimAutoStop, releaseAutoStop, saveFeedRecord, feedAutoStopMessage } from '$lib/logging/autoStop';
 	import { feedTimerKey, loadBreastTimer, timerHasTime, BREAST_TIMER_DEFAULT_AUTO_STOP_MINUTES } from '$lib/logging/timers';
@@ -17,7 +17,7 @@
 	export let memberId: number;
 
 	type Kind = 'breast' | 'bottle' | 'combo';
-	const dispatch = createEventDispatcher<{ saved: { message: string }; error: { message: string }; notice: { message: string } }>();
+	const dispatch = createEventDispatcher<{ saved: { message: string }; error: { message: string }; notice: { message: string }; solids: void }>();
 
 	let kind: Kind | null = null;
 	let mode: 'timer' | 'log' = 'timer';
@@ -262,11 +262,12 @@
 </div>
 
 {#if !kind}
-	<div class="block text-sm font-medium text-ink-soft mb-2">BreastFeed, Bottle Feed, or Combo?</div>
-	<div class="grid grid-cols-3 gap-2 mb-3">
+	<div class="block text-sm font-medium text-ink-soft mb-2">BreastFeed, Bottle Feed, Combo, or Solids?</div>
+	<div class="grid grid-cols-2 gap-2 mb-3">
 		<button type="button" on:click={() => choose('breast')} class="bg-surface text-ink-soft border-line-soft border rounded-lg py-4 px-3 text-sm font-semibold flex flex-col items-center justify-center gap-2"><Heart class="w-5 h-5" /> BreastFeed</button>
 		<button type="button" on:click={() => choose('bottle')} class="bg-surface text-ink-soft border-line-soft border rounded-lg py-4 px-3 text-sm font-semibold flex flex-col items-center justify-center gap-2"><Baby class="w-5 h-5" /> Bottle Feed</button>
 		<button type="button" on:click={() => choose('combo')} class="bg-surface text-ink-soft border-line-soft border rounded-lg py-4 px-3 text-sm font-semibold flex flex-col items-center justify-center gap-2"><InfinityIcon class="w-5 h-5" /> Combo</button>
+		<button type="button" on:click={() => dispatch('solids')} class="bg-surface text-ink-soft border-line-soft border rounded-lg py-4 px-3 text-sm font-semibold flex flex-col items-center justify-center gap-2"><Utensils class="w-5 h-5" /> Solids</button>
 	</div>
 	<button type="button" on:click={repeatLast} class="px-3 py-2 bg-surface2 text-ink-soft rounded-md hover:bg-line-soft text-sm"><RotateCcw class="w-4 h-4 inline mr-1" /> Repeat last</button>
 {:else}

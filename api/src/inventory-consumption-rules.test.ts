@@ -45,6 +45,7 @@ const FIXTURES: Record<string, { path: string; body: (memberId: number) => Recor
 	moods: { path: '/api/v1/moods', body: (m) => ({ memberId: m, mood: 'happy' }) },
 	journal: { path: '/api/v1/journal', body: (m) => ({ memberId: m, title: 'Conformance entry' }) },
 	vaccines: { path: '/api/v1/vaccinations', body: (m) => ({ memberId: m, name: 'Conformance shot' }) },
+	solids: { path: '/api/v1/solids', body: (m) => ({ memberId: m, eatenAt: now(), mealType: 'taste', items: [{ foodCode: 'avocado' }] }) },
 };
 
 describe('inventory consumption rules: conditions, scope, and one event → many rules', () => {

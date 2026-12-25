@@ -431,6 +431,29 @@ export const CATEGORIES = {
 			tense: ['record'],
 		},
 	),
+	// A solid meal is the baby eating real food — a first food, a repeat, a
+	// taste. It is its own typed table (solid_meals + solid_meal_items) rather
+	// than a feedings row because a meal is a *plate* of foods, each with its
+	// own response and allergen set, which a single `type = 'solid'` feeding
+	// row cannot hold. Appended last so adding it does not reorder the
+	// vocabulary every existing household already sees.
+	solids: category(
+		[
+			{ key: 'mealType', kind: 'enum', options: ['breakfast', 'lunch', 'dinner', 'snack', 'taste'] },
+			{ key: 'preparation', kind: 'enum', options: ['puree', 'mashed', 'finger_food', 'mixed'] },
+		],
+		{
+			label: 'Solid meal',
+			storage: { table: 'solid_meals', time: 'eaten_at' },
+			filter: { column: 'meal_type', key: 'mealType', values: ['breakfast', 'lunch', 'dinner', 'snack', 'taste'], customKey: 'mealType' },
+			// A solid meal can bill stock (a pouch, a bib, a wipe) through the
+			// one consumption funnel, narrowed by meal type.
+			consumable: true,
+			options: { mealType: ['breakfast', 'lunch', 'dinner', 'snack', 'taste'], preparation: ['puree', 'mashed', 'finger_food', 'mixed'] },
+			optionKey: 'mealType',
+			tense: ['record'],
+		},
+	),
 } satisfies Record<string, CategoryEntry>;
 
 export type CategoryId = keyof typeof CATEGORIES;
@@ -484,7 +507,7 @@ export function isStage(value: unknown): value is Stage {
  * the same `feeds` a baby does.
  */
 export const STAGE_CATEGORIES: Record<Stage, CategoryId[]> = {
-	infant: ['feeds', 'diapers', 'sleep', 'growth', 'pumping', 'routines', 'medical', 'vaccines', 'moods', 'journal'],
+	infant: ['feeds', 'diapers', 'sleep', 'growth', 'pumping', 'routines', 'medical', 'vaccines', 'moods', 'journal', 'solids'],
 	child: ['growth', 'routines', 'firsts', 'milestones', 'medical', 'vaccines', 'moods', 'journal'],
 	adult: ['medication', 'vitamins', 'appointments', 'medical', 'vaccines', 'growth', 'vitals', 'routines', 'moods', 'journal'],
 	pet: ['feeds', 'medication', 'appointments', 'grooming', 'vaccines', 'medical', 'growth', 'routines', 'moods', 'journal'],

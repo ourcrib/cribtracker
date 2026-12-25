@@ -1736,6 +1736,107 @@ ALTER TABLE inventory_adjustments ADD COLUMN source TEXT DEFAULT 'manual';
       `);
     },
   },
+  {
+    version: 57,
+    name: 'solids-and-allergens',
+    // Solid food tracking (issue #139). A meal is a plate of foods, each with
+    // its own response and allergen set, so it is its own typed table rather
+    // than a `type = 'solid'` feeding row:
+    //
+    //   custom_foods       — the household's own dishes, merged over the built-in
+    //                        first-foods catalog at read time.
+    //   solid_meals        — one meal / tasting moment for a trackable subject.
+    //   solid_meal_items   — the foods offered in that meal, denormalised (name,
+    //                        group, allergens, iron flag) so the allergen summary
+    //                        and reaction history are readable without a join.
+    //
+    // The backfill appends 'solids' to existing `stage = 'infant'` profiles that
+    // already carry a curated list, mirroring migration 39's vitals backfill so
+    // the feature is not invisible to every infant who existed before it. An
+    // empty array is left alone: it is the family's explicit "nothing".
+    run: (raw) => {
+      raw.exec(`
+        CREATE TABLE IF NOT EXISTS custom_foods (
+          id            INTEGER PRIMARY KEY AUTOINCREMENT,
+          household_id  INTEGER NOT NULL DEFAULT 1,
+          name          TEXT NOT NULL,
+          food_group    TEXT NOT NULL DEFAULT 'other',
+          allergens     TEXT NOT NULL DEFAULT '[]',
+          iron_rich     INTEGER NOT NULL DEFAULT 0,
+          notes         TEXT,
+          created_by    TEXT,
+          created_at    TEXT DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(household_id, name COLLATE NOCASE)
+        );
+
+        CREATE TABLE IF NOT EXISTS solid_meals (
+          id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+          subject_id         INTEGER NOT NULL,
+          eaten_at           TEXT NOT NULL,
+          meal_type          TEXT NOT NULL DEFAULT 'taste',
+          preparation        TEXT,
+          has_reaction       INTEGER NOT NULL DEFAULT 0,
+          reaction_severity  TEXT,
+          reaction_symptoms  TEXT,
+          reaction_onset     TEXT,
+          notes              TEXT,
+          created_by         TEXT,
+          created_at         TEXT DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_solid_meals_subject_time
+          ON solid_meals(subject_id, eaten_at DESC);
+
+        CREATE TABLE IF NOT EXISTS solid_meal_items (
+          id               INTEGER PRIMARY KEY AUTOINCREMENT,
+          meal_id          INTEGER NOT NULL,
+          subject_id       INTEGER NOT NULL,
+          food_code        TEXT,
+          custom_food_id   INTEGER,
+          food_name        TEXT NOT NULL,
+          food_group       TEXT NOT NULL DEFAULT 'other',
+          allergens        TEXT NOT NULL DEFAULT '[]',
+          iron_rich        INTEGER NOT NULL DEFAULT 0,
+          response         TEXT NOT NULL DEFAULT 'neutral',
+          suspect_allergen INTEGER NOT NULL DEFAULT 0,
+          FOREIGN KEY (meal_id) REFERENCES solid_meals(id) ON DELETE CASCADE,
+          FOREIGN KEY (custom_food_id) REFERENCES custom_foods(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_solid_meal_items_meal
+          ON solid_meal_items(meal_id);
+        CREATE INDEX IF NOT EXISTS idx_solid_meal_items_subject
+          ON solid_meal_items(subject_id, food_code, custom_food_id);
+      `);
+
+      raw.exec(`
+        UPDATE family_members
+        SET categories = json_insert(categories, '$[#]', 'solids')
+        WHERE stage = 'infant'
+          AND categories IS NOT NULL
+          AND json_valid(categories)
+          AND json_type(categories) = 'array'
+          AND json_array_length(categories) > 0
+          AND NOT EXISTS (
+            SELECT 1 FROM json_each(family_members.categories) WHERE value = 'solids'
+          );
+
+        UPDATE subjects
+        SET categories = json_insert(categories, '$[#]', 'solids')
+        WHERE categories IS NOT NULL
+          AND json_valid(categories)
+          AND json_type(categories) = 'array'
+          AND json_array_length(categories) > 0
+          AND NOT EXISTS (
+            SELECT 1 FROM json_each(subjects.categories) WHERE value = 'solids'
+          )
+          AND id IN (
+            SELECT COALESCE(fm.legacy_subject_id, fm.id)
+            FROM family_members fm
+            WHERE fm.stage = 'infant'
+          );
+      `);
+    },
+  },
 ];
 
 /**

@@ -24,6 +24,7 @@ export const CATEGORY_IDS = [
 	'appointments',
 	'grooming',
 	'vitals',
+	'solids',
 ] as const;
 
 export type CategoryId = (typeof CATEGORY_IDS)[number];
@@ -75,7 +76,8 @@ export const CATEGORY_OPTION_KEY = {
 	"vitamins": "type",
 	"appointments": "type",
 	"grooming": "type",
-	"vitals": "kind"
+	"vitals": "kind",
+	"solids": "mealType"
 };
 
 export const CATEGORY_OPTIONS = {
@@ -234,6 +236,21 @@ export const CATEGORY_OPTIONS = {
 			"pulse",
 			"temperature",
 			"oxygen saturation"
+		]
+	},
+	"solids": {
+		"mealType": [
+			"breakfast",
+			"lunch",
+			"dinner",
+			"snack",
+			"taste"
+		],
+		"preparation": [
+			"puree",
+			"mashed",
+			"finger_food",
+			"mixed"
 		]
 	}
 };

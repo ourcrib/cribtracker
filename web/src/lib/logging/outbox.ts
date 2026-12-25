@@ -1,12 +1,12 @@
 // src/lib/logging/outbox.ts — the offline queue: writes that might fail
 // offline are parked here and replayed. Owns the whole lifecycle since the
 // per-page copies were extracted (issue #57).
-import { feedingAPI, sleepAPI } from '$lib/api/records';
+import { feedingAPI, sleepAPI, solidsAPI } from '$lib/api/records';
 import { notify } from '$lib/stores/feedback';
 
 const KEY = 'cribtracker.outbox';
 
-export type OutboxKind = 'feeding' | 'sleep';
+export type OutboxKind = 'feeding' | 'sleep' | 'solid';
 
 interface OutboxItem {
 	kind: OutboxKind;
@@ -42,10 +42,11 @@ export async function flushOutbox(senders: Record<OutboxKind, (payload: any) => 
 	return synced;
 }
 
-/** The one sender map: every page replays feeding and sleep records. */
+/** The one sender map: every page replays feeding, sleep and solid records. */
 export const SENDERS: Record<OutboxKind, (payload: any) => Promise<unknown>> = {
 	feeding: (payload) => feedingAPI.create(payload),
 	sleep: (payload) => sleepAPI.create(payload),
+	solid: (payload) => solidsAPI.create(payload),
 };
 
 /** One flush of the queue; reports what synced and refreshes the page's lists. */

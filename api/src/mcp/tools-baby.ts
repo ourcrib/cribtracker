@@ -85,6 +85,14 @@ export function registerBabyTools(server: McpServer, ctx: ToolContext): void {
     timeKey: 'measurement_date',
   });
   registerMemberRange(server, ctx, {
+    name: 'get_solids',
+    title: 'Get solids',
+    describe: 'Solid meals (first foods and tastings) for one child, with the foods offered and any reaction recorded.',
+    route: 'solids',
+    listKey: 'meals',
+    timeKey: 'eaten_at',
+  });
+  registerMemberRange(server, ctx, {
     name: 'get_milestones',
     title: 'Get milestones',
     describe: 'Milestones recorded for one child.',
@@ -101,6 +109,43 @@ export function registerBabyTools(server: McpServer, ctx: ToolContext): void {
     timeKey: 'entryDate',
     outKey: 'entries',
   });
+
+  // ── First foods search ────────────────────────────────────────────────────
+  server.registerTool(
+    'search_first_foods',
+    {
+      title: 'Search first foods',
+      description:
+        'Search the first-foods library plus this household\'s custom foods, with allergen, iron-rich, age and serving guidance for each match.',
+      inputSchema: {
+        q: z.string().optional().describe('Search term (name match)'),
+        allergen: z.string().optional().describe('One of: peanut, egg, milk, wheat, soy, tree_nut, fish, shellfish, sesame'),
+        ironRich: z.boolean().optional().describe('Only iron-rich foods'),
+        group: z.string().optional().describe('Food group: fruit, vegetable, grain, protein, dairy, legume, nut_seed, herb_spice, other'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ q, allergen, ironRich, group }) => {
+      try {
+        const catalog = await fetchObject<{ foods: any[]; customFoods: any[] }>(ctx, '/api/v1/solids/catalog', 'search_first_foods');
+        const all = [
+          ...(catalog.foods ?? []).map((f) => ({ ...f, custom: false })),
+          ...(catalog.customFoods ?? []).map((f) => ({ code: `custom:${f.id}`, name: f.name, group: f.foodGroup, allergens: f.allergens, ironRich: f.ironRich, custom: true })),
+        ];
+        const needle = (q ?? '').toLowerCase().trim();
+        const matches = all.filter((f) => {
+          if (needle && !String(f.name ?? '').toLowerCase().includes(needle)) return false;
+          if (allergen && !(f.allergens ?? []).includes(allergen)) return false;
+          if (ironRich && !f.ironRich) return false;
+          if (group && String(f.group) !== group) return false;
+          return true;
+        });
+        return jsonResult({ foods: matches.slice(0, 50), returned: matches.length });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
 
   // ── Vaccinations (records, optionally the schedule) ───────────────────────
   server.registerTool(

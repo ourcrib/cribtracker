@@ -43,6 +43,8 @@ const REF_TABLES: Record<string, string> = {
 	mood: 'moods',
 	journal: 'journal_entries',
 	subject: 'subjects',
+	// A solid meal (issue #139): reaction and meal photos hang off the meal row.
+	solid_meal: 'solid_meals',
 	// HOME modules: a photo or manual for the thing itself, and the receipt or
 	// before/after photo for the work done on it. Neither table carries a
 	// subject_id — an asset belongs to the family, not to a person — so these

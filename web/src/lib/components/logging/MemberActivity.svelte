@@ -5,6 +5,7 @@
 	import RunningTimers from './RunningTimers.svelte';
 	import TodaySummary from './TodaySummary.svelte';
 	import MedicationsPanel from './MedicationsPanel.svelte';
+	import SolidsPanel from './SolidsPanel.svelte';
 
 	/**
 	 * Everything shown for one member on both the dashboard and the family
@@ -31,6 +32,7 @@
 	export let moods: any[] = [];
 	export let journalEntries: any[] = [];
 	export let vitals: any[] = [];
+	export let solidMeals: any[] = [];
 	export let totals: Record<string, number> = {};
 	export let loadingMore = false;
 
@@ -49,7 +51,7 @@
 
 <RunningTimers {memberId} on:log={(e) => dispatch('log', e.detail)} on:autostopped={(e) => dispatch('autostopped', e.detail)} />
 
-<TodaySummary {summary} name={memberName} categories={activeCategories} {stage} tiles={dashboardTiles} latestVital={vitals[0] ?? null} on:log={(e) => dispatch('log', e.detail)} on:saveTiles={(e) => dispatch('saveTiles', e.detail)} />
+<TodaySummary {summary} name={memberName} categories={activeCategories} {stage} tiles={dashboardTiles} latestVital={vitals[0] ?? null} latestSolid={solidMeals[0] ?? null} on:log={(e) => dispatch('log', e.detail)} on:saveTiles={(e) => dispatch('saveTiles', e.detail)} />
 
 <!-- The medication list is a standing thing, not part of the feed, so it sits
      above it with the other at-a-glance surfaces. Only a member who tracks
@@ -57,6 +59,15 @@
 {#if memberId !== null && activeCategories.includes('medication')}
 	<div class="mb-6">
 		<MedicationsPanel {memberId} on:changed={() => dispatch('refresh')} />
+	</div>
+{/if}
+
+<!-- The solids & allergens panel is a standing thing too (issue #139): progress,
+     the 9-allergen tracker, and the first-foods guide. Only a member who tracks
+     solids gets it. -->
+{#if memberId !== null && activeCategories.includes('solids')}
+	<div class="mb-6">
+		<SolidsPanel {memberId} on:log={(e) => dispatch('log', e.detail)} on:changed={() => dispatch('refresh')} />
 	</div>
 {/if}
 
@@ -71,7 +82,7 @@
 	</div>
 	<ActivityHistory
 		{feedings} {diapers} {sleeps} {growths}
-		{milestones} {vaccinations} {moods} {journalEntries} {vitals}
+		{milestones} {vaccinations} {moods} {journalEntries} {vitals} {solidMeals}
 		{activeCategories}
 		{totals}
 		{loadingMore}

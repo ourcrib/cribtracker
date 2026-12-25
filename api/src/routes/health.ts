@@ -112,6 +112,21 @@ healthRoutes.get('/summary/:memberId{[0-9]+}', async (c) => {
     `,
       args: [subjectId]
     });
+
+    // The most recent solid meal, with its food names and reaction flag, for
+    // the "Last solids" tile (issue #139).
+    const latestSolid = await db.execute({
+      sql: `
+      SELECT m.id, m.eaten_at, m.meal_type, m.has_reaction,
+             (SELECT GROUP_CONCAT(i.food_name, ', ')
+              FROM solid_meal_items i WHERE i.meal_id = m.id) AS foods
+      FROM solid_meals m
+      WHERE m.subject_id = ?
+      ORDER BY m.eaten_at DESC
+      LIMIT 1
+    `,
+      args: [subjectId]
+    });
     
     // Get latest milestones
     const latestMilestones = await db.execute({
@@ -220,6 +235,7 @@ healthRoutes.get('/summary/:memberId{[0-9]+}', async (c) => {
       latestDiaper: latestDiaper.rows[0] || null,
       latestSleep: latestSleep.rows[0] || null,
       latestGrowth: latestGrowth.rows[0] || null,
+      latestSolid: latestSolid.rows[0] || null,
       recentMilestones: (latestMilestones.rows as any[]).map((r) => legacyTileRow(r)),
       upcomingVaccinations: upcomingVaccinations.rows,
       upcomingAppointments: upcomingAppointmentsShaped,
