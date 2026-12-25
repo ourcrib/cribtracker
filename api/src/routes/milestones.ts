@@ -20,6 +20,7 @@ import {
 	upcomingAppointmentsForSubject, upcomingAppointmentsForFamily, APPOINTMENT_LIST_LOOKAHEAD_DAYS,
 } from '../appointments';
 import { createEvent, shapeEventRow } from './events';
+import { removeAttachmentsForRef } from './attachments';
 
 const milestoneRoutes = new Hono<AuthEnv>();
 
@@ -254,6 +255,7 @@ milestoneRoutes.delete('/:id{[0-9]+}', async (c) => {
       sql: 'DELETE FROM events WHERE id = ?',
       args: [milestoneId]
     });
+    await removeAttachmentsForRef(db, c.get('familyId'), 'event', milestoneId);
 
     return c.json({ message: 'Milestone deleted successfully' });
   } catch (error) {

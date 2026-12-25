@@ -120,6 +120,7 @@ export const moodAPI = {
   getAll: (memberId: number) => api.get(`/moods?memberId=${memberId}`),
   getPage: (memberId: number, opts?: PageOptions) =>
     api.get(`/moods?memberId=${memberId}${pageQuery(opts)}`),
+  getById: (id: number) => api.get(`/moods/${id}`),
   create: (data: { memberId: number; mood: string; recordedAt?: string; notes?: string }) =>
     api.post('/moods', data),
   update: (id: number, data: Partial<{ mood: string; recordedAt?: string; notes?: string }>) =>
@@ -131,6 +132,7 @@ export const journalAPI = {
   getAll: (memberId: number) => api.get(`/journal?memberId=${memberId}`),
   getPage: (memberId: number, opts?: PageOptions) =>
     api.get(`/journal?memberId=${memberId}${pageQuery(opts)}`),
+  getById: (id: number) => api.get(`/journal/${id}`),
   create: (data: { memberId: number; title?: string; body?: string; entryDate?: string }) =>
     api.post('/journal', data),
   update: (id: number, data: Partial<{ title?: string; body?: string; entryDate?: string }>) =>
@@ -148,6 +150,7 @@ export const vitalsAPI = {
   getAll: (memberId: number) => api.get<{ vitals: Vital[]; total: number }>(`/vitals?memberId=${memberId}`),
   getPage: (memberId: number, opts?: PageOptions) =>
     api.get<{ vitals: Vital[]; total: number }>(`/vitals?memberId=${memberId}${pageQuery(opts)}`),
+  getById: (id: number) => api.get<{ vital: Vital }>(`/vitals/${id}`),
   create: (data: { memberId: number; kind: string; systolic?: number; diastolic?: number; value?: number; recordedAt?: string; notes?: string }) =>
     api.post<{ vital: Vital }>('/vitals', data),
   update: (id: number, data: Partial<{ kind: string; systolic: number | null; diastolic: number | null; value: number | null; recordedAt: string; notes: string | null }>) =>

@@ -131,6 +131,7 @@
 			case 'vaccine': return 'vaccination';
 			case 'mood': return 'mood';
 			case 'journal': return 'journal';
+			case 'vital': return 'vital';
 			default: return '';
 		}
 	}
@@ -138,6 +139,9 @@
 	// Attachments loaded for this member, grouped by "refType:refId".
 	let attachmentsByRef: Record<string, AttachmentMeta[]> = {};
 	let attachmentsLoadedKey = '';
+	// Bumped whenever the edit dialog adds or removes a file (issue #141), so a
+	// change that leaves the row count alone still re-reads the files.
+	let attachmentVersion = 0;
 
 	async function loadAttachments(mid: number | null, version: number) {
 		if (!mid) {
@@ -145,10 +149,10 @@
 			attachmentsLoadedKey = '';
 			return;
 		}
-		// The version is the row count: a log or a delete changes it and the
-		// files are re-read, so a record added with an attachment shows it
-		// without a page reload. Same-member edits leave the count alone.
-		const key = `${mid}:${version}`;
+		// The key is the row count plus a manual bump: a log or a delete changes
+		// the count, and an add/remove in the edit dialog bumps the counter, so
+		// either re-reads the files without a page reload.
+		const key = `${mid}:${version}:${attachmentVersion}`;
 		if (key === attachmentsLoadedKey) return;
 		attachmentsLoadedKey = key;
 		try {
@@ -167,9 +171,24 @@
 
 	$: loadAttachments(memberId, merged.length);
 
+	function onAttachmentsChanged() {
+		attachmentVersion += 1;
+		// Bubble up so MemberActivity can refresh its Files count — a file added
+		// or removed here changes the count on the activities card too.
+		dispatch('attachmentschanged');
+	}
+
 	function attachmentsFor(r: any): AttachmentMeta[] {
 		const t = refTypeOfRow(r);
 		if (!t || !r.id) return [];
+		// An event is reached through both the modern 'event' ref and the legacy
+		// 'milestone' spelling; merge the two so pre-migration files still show.
+		if (t === 'event') {
+			return [
+				...(attachmentsByRef[`event:${r.id}`] ?? []),
+				...(attachmentsByRef[`milestone:${r.id}`] ?? []),
+			];
+		}
 		return attachmentsByRef[`${t}:${r.id}`] ?? [];
 	}
 
@@ -574,4 +593,4 @@
 	{/if}
 </div>
 
-<RecordEditModal bind:open={editOpen} kind={editingKind} record={editingRecord} on:saved={onSaved} />
+<RecordEditModal bind:open={editOpen} kind={editingKind} record={editingRecord} on:saved={onSaved} on:attachmentschanged={onAttachmentsChanged} />

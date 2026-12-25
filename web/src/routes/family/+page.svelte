@@ -15,6 +15,7 @@
 	import { loadReminders, overdueReminders } from '$lib/stores/reminders';
 	import MemberActivity from '$lib/components/logging/MemberActivity.svelte';
 	import MemberSwitcher from '$lib/components/logging/MemberSwitcher.svelte';
+	import MemberAttachmentBrowser from '$lib/components/MemberAttachmentBrowser.svelte';
 	import Trends from '$lib/components/logging/Trends.svelte';
 	import StockGlance from '$lib/components/logging/StockGlance.svelte';
 	import GrowthChart from '$lib/components/logging/GrowthChart.svelte';
@@ -119,6 +120,22 @@
 	$: loadingMore = $trackingListsStore.loadingMore;
 
 	let logKind = 'feeds';
+
+	// The member header's two-way view: Activities (the feed) or Files (the
+	// attachment browser). Synced to ?view=files so a refresh or a shared link
+	// lands on the same surface; kept in component state (not a store) so
+	// switching members stays in Files view (issue #141).
+	let memberView: 'activity' | 'files' = 'activity';
+
+	function setMemberView(view: 'activity' | 'files') {
+		memberView = view;
+		if (browser && window.history?.replaceState) {
+			const url = new URL(window.location.href);
+			if (view === 'files') url.searchParams.set('view', 'files');
+			else url.searchParams.delete('view');
+			window.history.replaceState(null, '', url.toString());
+		}
+	}
 
 	$: selectedMember = profiles.find((b) => Number(b.id) === selectedMemberId) ?? null;
 
@@ -391,6 +408,7 @@
 			const params = new URLSearchParams(window.location.search);
 			const verifyParam = params.get('verify');
 			const resetParam = params.get('reset');
+			if (params.get('view') === 'files') memberView = 'files';
 			if (verifyParam) {
 				try {
 					const res = await authAPI.verifyEmail(verifyParam);
@@ -549,6 +567,11 @@
 					on:select={(e) => selectMember(e.detail.memberId)}
 					on:star={(e) => { setStarred(e.detail.memberId); selectMember(e.detail.memberId); }}
 				/>
+
+				<div class="flex bg-surface2 rounded-md p-1 shrink-0" role="group" aria-label="Member view">
+					<button type="button" on:click={() => setMemberView('activity')} data-testid="member-view-activity" class="{memberView === 'activity' ? 'bg-surface text-ink shadow-sm' : 'text-ink-soft hover:text-ink'} h-9 px-3 rounded-md text-sm font-semibold transition-colors">Activity</button>
+					<button type="button" on:click={() => setMemberView('files')} data-testid="member-view-files" class="{memberView === 'files' ? 'bg-surface text-ink shadow-sm' : 'text-ink-soft hover:text-ink'} h-9 px-3 rounded-md text-sm font-semibold transition-colors">Files</button>
+				</div>
 			</div>
 
 			<div class="flex items-center gap-2">
@@ -598,45 +621,54 @@
 			</div>
 		{/if}
 
-		<MemberActivity
-			memberName={selectedMember?.name || 'Selected'}
-			memberId={selectedMemberId}
-			{summary}
-			{activeCategories}
-			quickLinks={selectedMember?.quickLinks ?? null}
-			dashboardTiles={selectedMember?.dashboardTiles ?? null}
-			stage={selectedMember?.stage ?? null}
-			{feedings} {diapers} {sleeps} {growths}
-			{milestones} {vaccinations} {moods} {journalEntries} {vitals}
-			totals={listTotals}
-			{loadingMore}
-			on:log={(e) => openLog(e.detail.kind)}
-			on:autostopped={onAutoStopped}
-			on:loadmore={loadMoreLists}
-			on:refresh={async () => { await refreshLists(); await refreshSummary(); }}
-			on:pin={(e) => setQuickLink(e.detail.kind, true)}
-			on:unpin={(e) => setQuickLink(e.detail.kind, false)}
-			on:saveTiles={(e) => saveDashboardTiles(e.detail.tiles)}
-		>
-			<!-- Rates over the last week, next to the last-seen tiles: the
-			     tiles say "how long ago", this says "how often". -->
-			{#if selectedMember}
+		{#if memberView === 'activity'}
+			<MemberActivity
+				memberName={selectedMember?.name || 'Selected'}
+				memberId={selectedMemberId}
+				{summary}
+				{activeCategories}
+				quickLinks={selectedMember?.quickLinks ?? null}
+				dashboardTiles={selectedMember?.dashboardTiles ?? null}
+				stage={selectedMember?.stage ?? null}
+				{feedings} {diapers} {sleeps} {growths}
+				{milestones} {vaccinations} {moods} {journalEntries} {vitals}
+				totals={listTotals}
+				{loadingMore}
+				on:log={(e) => openLog(e.detail.kind)}
+				on:autostopped={onAutoStopped}
+				on:loadmore={loadMoreLists}
+				on:refresh={async () => { await refreshLists(); await refreshSummary(); }}
+				on:pin={(e) => setQuickLink(e.detail.kind, true)}
+				on:unpin={(e) => setQuickLink(e.detail.kind, false)}
+				on:saveTiles={(e) => saveDashboardTiles(e.detail.tiles)}
+				on:files={() => setMemberView('files')}
+			>
+				<!-- Rates over the last week, next to the last-seen tiles: the
+				     tiles say "how long ago", this says "how often". -->
+				{#if selectedMember}
+					<div class="mt-6">
+						<Trends memberId={Number(selectedMember.id)} memberName={selectedMember.name} categories={activeCategories} />
+					</div>
+				{/if}
+
 				<div class="mt-6">
-					<Trends memberId={Number(selectedMember.id)} memberName={selectedMember.name} categories={activeCategories} />
+					{#key stockGlanceKey}
+						<StockGlance />
+					{/key}
+				</div>
+			</MemberActivity>
+
+			{#if selectedMember && selectedMember.type === 'child' && activeCategories.includes('growth')}
+				<div class="mt-6">
+					<GrowthChart memberId={Number(selectedMember.id)} memberName={selectedMember.name} />
 				</div>
 			{/if}
-
-			<div class="mt-6">
-				{#key stockGlanceKey}
-					<StockGlance />
-				{/key}
-			</div>
-		</MemberActivity>
-
-		{#if selectedMember && selectedMember.type === 'child' && activeCategories.includes('growth')}
-			<div class="mt-6">
-				<GrowthChart memberId={Number(selectedMember.id)} memberName={selectedMember.name} />
-			</div>
+		{:else}
+			<MemberAttachmentBrowser
+				memberId={selectedMemberId}
+				memberName={selectedMember?.name || 'Selected'}
+				on:changed={async () => { await refreshLists(); await refreshSummary(); }}
+			/>
 		{/if}
 	{/if}
 

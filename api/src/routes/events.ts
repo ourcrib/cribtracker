@@ -19,6 +19,7 @@ import { parsePaging } from '../paging';
 import { type AuthEnv } from '../auth';
 import { CATEGORIES, CATEGORY_IDS, CATEGORY_OPTION_KEY, RECORD_SKEW_MS, type CategoryId } from '../category-registry';
 import { emitActivity } from '../inventory-consume';
+import { removeAttachmentsForRef } from './attachments';
 
 export const eventRoutes = new Hono<AuthEnv>();
 
@@ -310,6 +311,7 @@ eventRoutes.delete('/:id{[0-9]+}', async (c) => {
 		})).rows[0];
 		if (!owned) return c.json({ error: 'Event not found or access denied' }, 404);
 		await db.execute({ sql: 'DELETE FROM events WHERE id = ?', args: [id] });
+		await removeAttachmentsForRef(db, c.get('familyId'), 'event', id);
 		return c.json({ message: 'Event deleted' });
 	} catch (error) {
 		c.get('log').error('delete event failed', { err: error });

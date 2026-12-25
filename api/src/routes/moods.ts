@@ -20,7 +20,7 @@ const moodSheet: CategorySheet = {
   table: 'moods',
   orderExpr: 'recorded_at',
   selectColumns: ['id', 'subject_id', 'mood', 'recorded_at', 'notes', 'created_at', 'created_by'],
-  handlers: ['list', 'create', 'update', 'delete'],
+  handlers: ['list', 'get', 'create', 'update', 'delete'],
   createSchema,
   updateSchema,
   columns: {

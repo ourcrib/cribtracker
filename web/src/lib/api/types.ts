@@ -34,6 +34,21 @@ export type AttachmentMeta = {
   ocrLanguage?: string | null;
   createdAt?: string;
   createdBy?: string | null;
+  /**
+   * The parent record the file hangs off, enriched on GET /attachments?memberId
+   * (issue #141); null for a subject/profile file or one whose record is gone.
+   * Carries enough to render a readable name and jump straight into editing.
+   */
+  record?: AttachmentRecordSummary | null;
+};
+
+/** A lean summary of the record an attachment belongs to (issue #141). */
+export type AttachmentRecordSummary = {
+  kind: string;
+  category: string;
+  label: string | null;
+  summary: string | null;
+  occurredAt: string | null;
 };
 
 /** A vital sign reading — blood pressure carries two numbers, the rest one. */

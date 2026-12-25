@@ -121,7 +121,7 @@ const vitalSheet: CategorySheet = {
 	orderExpr: 'recorded_at',
 	selectColumns,
 	// no GET /:id — the surface was list/create/update/delete
-	handlers: ['list', 'create', 'update', 'delete'],
+	handlers: ['list', 'get', 'create', 'update', 'delete'],
 	createSchema: createVitalSchema,
 	updateSchema: updateVitalSchema,
 	validateCreate: (data) =>
