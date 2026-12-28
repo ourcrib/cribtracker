@@ -151,6 +151,105 @@ describe('inventory: scheduled consumption', () => {
 		expect(row.consumptionPerDay).toBeCloseTo(2 / 14, 2);
 	});
 
+	it('accepts a backdated cadence and edits the item without losing its ledger or restarting an unchanged clock', async () => {
+		const startedAt = new Date(Date.now() - 2 * 86400000).toISOString();
+		const made = await call('POST', token, '/api/v1/inventory', {
+			name: 'Dog Food', category: 'pet_food', variant: 'Acana', quantity: 92, unit: 'cups',
+			decrementPerEvent: 4, consumeIntervalDays: 1, consumeStartedAt: startedAt,
+		});
+		expect(made.status).toBe(201);
+		expect(made.body.item.consumeStartedAt).toBe(startedAt);
+		expect(made.body.item.consumptionPerDay).toBe(4);
+		expect(made.body.item.runoutAt).toBeTruthy();
+		const id = made.body.item.id;
+
+		const correction = await call('POST', token, `/api/v1/inventory/${id}/adjust`, {
+			change: -8, reason: 'correction', note: 'Already used before setup',
+		});
+		expect(correction.status).toBe(200);
+		const updated = await call('PUT', token, `/api/v1/inventory/${id}`, {
+			variant: 'Acana large breed', leadDays: 7, notes: 'Keep the bin sealed',
+			decrementPerEvent: 4, consumeIntervalDays: 1,
+		});
+		expect(updated.status).toBe(200);
+		expect(updated.body.item.id).toBe(id);
+		expect(updated.body.item.consumeStartedAt).toBe(startedAt);
+
+		const row = (await call('GET', token, '/api/v1/inventory')).body.items.find((i: any) => i.id === id);
+		expect(row.quantity).toBe(76); // 92 opening - 8 correction - 2 days x 4
+		expect(row.ledgerQuantity).toBe(76);
+		expect(row.consumptionPerDay).toBe(4);
+		const ledger = await call('GET', token, `/api/v1/inventory/${id}/adjustments`);
+		expect(ledger.body.adjustments.some((a: any) => a.reason === 'correction' && Number(a.change) === -8)).toBe(true);
+
+		const reread = (await call('GET', token, '/api/v1/inventory')).body.items.find((i: any) => i.id === id);
+		expect(reread.quantity).toBe(76);
+	});
+
+	it('backdates an existing anchor without billing the old cycles twice', async () => {
+		const made = await call('POST', token, '/api/v1/inventory', {
+			name: 'Cat Food', category: 'pet_food', quantity: 92, unit: 'cups',
+			decrementPerEvent: 4, consumeIntervalDays: 1,
+			consumeStartedAt: new Date(Date.now() - 86400000).toISOString(),
+		});
+		const id = made.body.item.id;
+		const first = (await call('GET', token, '/api/v1/inventory')).body.items.find((i: any) => i.id === id);
+		expect(first.quantity).toBe(88);
+
+		const updated = await call('PUT', token, `/api/v1/inventory/${id}`, {
+			consumeStartedAt: new Date(Date.now() - 3 * 86400000).toISOString(),
+		});
+		expect(updated.status).toBe(200);
+		const row = (await call('GET', token, '/api/v1/inventory')).body.items.find((i: any) => i.id === id);
+		expect(row.quantity).toBe(80); // two newly due days, not all three billed again
+	});
+
+	it('keeps billed cycles when an interval and its explicit past anchor change together', async () => {
+		const made = await call('POST', token, '/api/v1/inventory', {
+			name: 'Food with a changed cadence', category: 'pet_food', quantity: 20,
+			decrementPerEvent: 1, consumeIntervalDays: 2,
+			consumeStartedAt: new Date(Date.now() - 2 * 86400000).toISOString(),
+		});
+		const id = made.body.item.id;
+		expect((await call('GET', token, '/api/v1/inventory')).body.items.find((i: any) => i.id === id).quantity).toBe(19);
+
+		const updated = await call('PUT', token, `/api/v1/inventory/${id}`, {
+			consumeIntervalDays: 1, consumeStartedAt: new Date(Date.now() - 3 * 86400000).toISOString(),
+		});
+		expect(updated.status).toBe(200);
+		const row = (await call('GET', token, '/api/v1/inventory')).body.items.find((i: any) => i.id === id);
+		expect(row.quantity).toBe(17); // three total cycles, including the one already billed
+	});
+
+	it('keeps the per-cycle amount when switching an item from logged events to a cadence', async () => {
+		const made = await call('POST', token, '/api/v1/inventory', {
+			name: 'Dog Food linked first', category: 'pet_food', quantity: 20,
+			eventCategory: 'diapers', decrementPerEvent: 1,
+		});
+		const id = made.body.item.id;
+		const updated = await call('PUT', token, `/api/v1/inventory/${id}`, {
+			consumptionRule: null, decrementPerEvent: 4, consumeIntervalDays: 1,
+			consumeStartedAt: new Date(Date.now() - 86400000).toISOString(),
+		});
+		expect(updated.status).toBe(200);
+		expect(updated.body.item.decrementPerEvent).toBe(4);
+		expect(updated.body.item.eventCategory).toBeNull();
+
+		const row = (await call('GET', token, '/api/v1/inventory')).body.items.find((i: any) => i.id === id);
+		expect(row.quantity).toBe(16);
+	});
+
+	it('refuses an update that would leave both an activity rule and a cadence', async () => {
+		const made = await call('POST', token, '/api/v1/inventory', {
+			name: 'One consumption path', category: 'pet_food', quantity: 20, consumeIntervalDays: 1,
+		});
+		const res = await call('PUT', token, `/api/v1/inventory/${made.body.item.id}`, {
+			eventCategory: 'diapers', decrementPerEvent: 1,
+		});
+		expect(res.status).toBe(400);
+		expect(JSON.stringify(res.body)).toMatch(/not both|either/i);
+	});
+
 	it('rejects a per-cycle amount that would zero out or run backwards', async () => {
 		const zero = await call('POST', token, '/api/v1/inventory', {
 			name: 'Broken cadence', category: 'cleaning', quantity: 10,

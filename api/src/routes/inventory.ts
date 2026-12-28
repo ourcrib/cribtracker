@@ -193,6 +193,7 @@ const createItemSchema = z.object({
 	unitsPerDecrement: z.number().int().min(1).max(10000).nullish(),
 	decrementPerEvent: z.number().positive().nullish(),
 	consumeIntervalDays: z.number().int().min(1).max(365).nullish(),
+	consumeStartedAt: z.string().datetime().nullish(),
 	expiresAt: z.string().datetime().nullish(),
 	notes: z.string().max(500).nullish(),
 }).refine(
@@ -557,9 +558,9 @@ inventoryRoutes.post('/', zValidator('json', createItemSchema), async (c) => {
 			subjectId, body.name.trim(), body.category, body.variant ?? null, body.quantity, body.unit,
 			body.packSize ?? null, body.leadDays ?? null, mirror.event_category,
 			mirror.event_option, mirror.units_per_decrement, mirror.decrement_per_event,
-			// A cadence only means anything with an anchor to count from, so
-			// starting it now is the default rather than an extra field to fill in.
-			body.consumeIntervalDays ?? null, body.consumeIntervalDays ? now : null,
+			// A cadence only means anything with an anchor to count from. Backdating
+			// is allowed so stock opened before setup catches up on the next read.
+			body.consumeIntervalDays ?? null, body.consumeIntervalDays ? (body.consumeStartedAt ?? now) : null,
 			body.expiresAt ?? null,
 			body.notes ?? null, now, now,
 		],
@@ -676,13 +677,24 @@ inventoryRoutes.put('/:id{[0-9]+}', zValidator('json', updateItemSchema), async 
 		if (badAmount) return c.json({ error: badAmount }, 400);
 	}
 
+	// Check the state the whole update leaves behind, not just the request body:
+	// adding a rule to a cadence item (or a cadence to a linked item) would
+	// otherwise consume the same stock twice.
+	const finalRule: RuleSpec | null = next !== undefined ? next : current;
+	const finalActivity = next !== undefined ? (next?.sourceCategory ?? null) : linkedTo;
+	const finalInterval = body.consumeIntervalDays !== undefined
+		? body.consumeIntervalDays
+		: (row.consume_interval_days ?? null);
+	if (finalActivity && finalInterval) {
+		return c.json({ error: 'Use either a logged event or a "uses up every N days" cadence, not both' }, 400);
+	}
+
 	// Persist the rule. A change to what the event costs (activity, filter,
 	// denominator) zeroes its accrued carry — progress toward "4 bottles"
 	// means nothing against a different activity or denominator — but an
 	// unlink is stronger: the rule goes, and the event rows it wrote hand
 	// their rule_id back to NULL so the item-level fallback keeps reading
 	// them as already applied if the activity is ever linked again.
-	const finalRule: RuleSpec | null = next !== undefined ? next : current;
 	let mirrorCarry: number | null = null;
 	if (next !== undefined) {
 		const nowRule = new Date().toISOString();
@@ -752,19 +764,42 @@ inventoryRoutes.put('/:id{[0-9]+}', zValidator('json', updateItemSchema), async 
 		push('event_category', null);
 		push('event_option', null);
 		push('units_per_decrement', null);
+		// Unlinking an activity and setting a cadence is one update in the edit
+		// form. The cadence amount must not be lost with the old activity rule.
+		if (body.decrementPerEvent !== undefined) push('decrement_per_event', body.decrementPerEvent);
 	} else if (body.decrementPerEvent !== undefined) {
 		push('decrement_per_event', body.decrementPerEvent);
 	}
 	if (next === null) push('consume_carry', 0);
 
-	if (body.consumeIntervalDays !== undefined) {
-		push('consume_interval_days', body.consumeIntervalDays);
-		// Setting a cadence restarts the count, so switching from daily to
-		// fortnightly does not immediately bill every day already missed.
-		push('consume_cycles_applied', 0);
-		if (body.consumeIntervalDays !== null) push('consume_started_at', body.consumeStartedAt ?? new Date().toISOString());
+	if (body.consumeIntervalDays !== undefined || body.consumeStartedAt !== undefined) {
+		const currentInterval = row.consume_interval_days === null || row.consume_interval_days === undefined
+			? null
+			: Number(row.consume_interval_days);
+		const currentStart = row.consume_started_at ?? null;
+		const nextInterval = body.consumeIntervalDays !== undefined ? body.consumeIntervalDays : currentInterval;
+		const intervalChanged = body.consumeIntervalDays !== undefined && body.consumeIntervalDays !== currentInterval;
+		const startChanged = body.consumeStartedAt !== undefined && body.consumeStartedAt !== currentStart;
+
+		if (body.consumeIntervalDays !== undefined) push('consume_interval_days', body.consumeIntervalDays);
+		if (nextInterval === null) {
+			// A disabled cadence has no meaningful anchor.
+			push('consume_started_at', null);
+			if (intervalChanged || startChanged) push('consume_cycles_applied', 0);
+		} else if (intervalChanged || !currentStart) {
+			// Changing the interval starts a fresh clock from now unless the caller
+			// explicitly supplies an anchor. Keeping a real anchor also keeps the
+			// cycles already billed, so changing its interval cannot double-consume.
+			if (currentInterval === null || body.consumeStartedAt == null) push('consume_cycles_applied', 0);
+			push('consume_started_at', body.consumeStartedAt ?? new Date().toISOString());
+		} else if (startChanged) {
+			if (body.consumeStartedAt === null) push('consume_cycles_applied', 0);
+			// Moving a real anchor does not reset the cycles already billed: those
+			// ledger rows still happened, and billing them again would double-consume.
+			// Backdating therefore adds only newly due cycles on the next read.
+			push('consume_started_at', body.consumeStartedAt ?? new Date().toISOString());
+		}
 	}
-	if (body.consumeStartedAt !== undefined) push('consume_started_at', body.consumeStartedAt);
 	if (body.expiresAt !== undefined) push('expires_at', body.expiresAt);
 	if (body.notes !== undefined) push('notes', body.notes);
 	if (body.active !== undefined) push('active', body.active ? 1 : 0);

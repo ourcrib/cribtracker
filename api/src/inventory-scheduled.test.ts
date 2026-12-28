@@ -57,6 +57,18 @@ describe('nextConsumptionAt', () => {
 		expect(nextConsumptionAt(item, T0)).toBeNull();
 	});
 
+	it('does not promise an advancing date when a forward anchor has fewer elapsed than billed cycles', () => {
+		const item = {
+			consume_interval_days: 1,
+			consume_started_at: new Date(days(-1)).toISOString(),
+			consume_cycles_applied: 10,
+		};
+		// Cycle 11 is the first that can be newly due. That stays fixed as time
+		// passes instead of moving from tomorrow to the day after with no use.
+		expect(nextConsumptionAt(item, T0)).toBe(new Date(days(10)).toISOString());
+		expect(nextConsumptionAt(item, days(2))).toBe(new Date(days(10)).toISOString());
+	});
+
 	it('is null for an item with no cadence', () => {
 		expect(nextConsumptionAt({}, T0)).toBeNull();
 	});

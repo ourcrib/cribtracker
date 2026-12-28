@@ -284,5 +284,9 @@ export function nextConsumptionAt(item: ScheduledItem, nowMs: number): string | 
 	if (!Number.isFinite(interval) || interval <= 0 || !Number.isFinite(startedMs)) return null;
 	const { alreadyApplied, total } = dueCycles(item, nowMs);
 	if (alreadyApplied < total) return null;              // catch-up still pending
-	return new Date(startedMs + (total + 1) * interval * MS_CYCLE).toISOString();
+	// Moving an anchor forward can leave more billed cycles than the new anchor
+	// has elapsed. The next real due cycle is after that billed count, not after
+	// the smaller elapsed count — otherwise the shown date advances with no use.
+	const nextCycle = Math.max(total, alreadyApplied) + 1;
+	return new Date(startedMs + nextCycle * interval * MS_CYCLE).toISOString();
 }

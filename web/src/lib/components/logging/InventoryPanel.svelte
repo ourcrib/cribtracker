@@ -1,12 +1,14 @@
 <script lang="ts">
-	import { createEventDispatcher, onMount } from 'svelte';
+	import { createEventDispatcher, onMount, tick } from 'svelte';
 	import { inventoryAPI } from '$lib/api/inventory';
 	import type { InventoryItem, InventoryAlert, DiaperBand, ConsumableActivity } from '$lib/api/types';
 	import { familySettingsStore } from '$lib/stores/familySettings';
 	import { defaultMemberId } from '$lib/shared';
-	import { zonedOptions } from '$lib/logging/format';
+	import { localInputToIso, toLocalInput, zonedOptions } from '$lib/logging/format';
+	import { apiError } from '$lib/logging/recent';
 	import { filterInventory } from '$lib/inventory/filter';
 	import UsageSparkline from '$lib/components/reports/UsageSparkline.svelte';
+	import InventoryConsumptionDetails from './InventoryConsumptionDetails.svelte';
 
 	export let members: { id: number | string; name: string; trackable?: boolean }[] = [];
 	export let activeFilter = 'all';
@@ -137,6 +139,8 @@
 	let showCheckinHint = false;
 
 	let showAdd = false;
+	let editingItem: InventoryItem | null = null;
+	let itemForm: HTMLFormElement;
 	let name = '';
 	let category = 'diapers';
 	let variant = '';
@@ -146,7 +150,10 @@
 	let leadDays = '';
 	let consumeEvery = '';
 	let consumeQty = '';
+	let consumeStartedAt = '';
+	let originalConsumeStartInput = '';
 	let expiresAt = '';
+	let notes = '';
 	let memberId: number | null = null;
 	let autoDecrement = false;
 	/** How many of this item one whole use subtracts (X in "X per N"). */
@@ -157,6 +164,7 @@
 	let eventActivity = '';
 	/** Chosen value per attribute key ('type' → 'bottle'); '' for any. */
 	let eventOptions: Record<string, string> = {};
+	let originalEventOptions: Record<string, string> = {};
 	let lastActivity = '';
 	let activities: ConsumableActivity[] = [];
 	let saving = false;
@@ -288,8 +296,6 @@
 				await inventoryAPI.retireDiaperSize(added.data.id);
 			}
 			newSize = ''; newBandMinKg = ''; newBandMaxKg = ''; newSizeItemId = null; showAddSize = false;
-		consumeEvery = '';
-		expiresAt = '';
 			await loadSizes(selectedMemberId);
 			dispatch('refresh');
 		} catch (e: any) {
@@ -331,70 +337,164 @@
 	$: if (selectedMemberId !== loadedSizesFor) loadSizes(selectedMemberId);
 
 	function openAdd() {
+		editingItem = null;
 		showAdd = true;
 		showCheckinHint = false;
-		memberId = BABY_CATEGORIES.has(category) ? selectedMemberId : null;
-		name = ''; variant = ''; quantity = ''; packSize = ''; leadDays = '';
-		consumeQty = '';
+		category = 'diapers';
+		memberId = selectedMemberId;
+		name = ''; variant = ''; quantity = ''; unit = 'count'; packSize = ''; leadDays = '';
+		consumeEvery = ''; consumeQty = ''; consumeStartedAt = ''; originalConsumeStartInput = '';
+		expiresAt = ''; notes = '';
 		// Diapers are the obvious linked case; anything else is opt-in. The
 		// activity defaults to the category's obvious signal — diaper changes
 		// for diapers, feeds for everything else — and the picker lists only
 		// what the API actually bills stock from.
-		autoDecrement = category === 'diapers';
-		eventActivity = autoDecrement && activities.some((a) => a.id === 'diapers')
-			? 'diapers'
-			: (activities[0]?.id ?? '');
+		autoDecrement = true;
+		eventActivity = activities.some((a) => a.id === 'diapers') ? 'diapers' : (activities[0]?.id ?? '');
+		lastActivity = eventActivity;
 		eventOptions = {};
+		originalEventOptions = {};
 		eventEvery = '1';
 		eventQty = '1';
 		error = '';
 		notice = '';
 	}
 
+	function categoryChanged() {
+		if (editingItem) return;
+		// Match the initial default when the category changes: diapers link to
+		// diaper logs, everything else starts manual so its cadence is editable.
+		autoDecrement = category === 'diapers';
+		memberId = BABY_CATEGORIES.has(category) ? selectedMemberId : null;
+		if (autoDecrement && activities.some((a) => a.id === 'diapers')) eventActivity = 'diapers';
+	}
+
+	async function openEdit(item: InventoryItem) {
+		editingItem = item;
+		managingId = null;
+		showAdd = true;
+		showCheckinHint = false;
+		name = item.name;
+		category = item.category;
+		variant = item.variant ?? '';
+		quantity = String(item.quantity);
+		unit = item.unit;
+		packSize = item.packSize === null ? '' : String(item.packSize);
+		leadDays = item.leadDays === null ? '' : String(item.leadDays);
+		memberId = item.memberId;
+		consumeEvery = item.consumeIntervalDays === null ? '' : String(item.consumeIntervalDays);
+		consumeQty = item.decrementPerEvent === null ? '' : String(item.decrementPerEvent);
+		consumeStartedAt = item.consumeStartedAt ? toLocalInput(new Date(item.consumeStartedAt)) : '';
+		originalConsumeStartInput = consumeStartedAt;
+		expiresAt = item.expiresAt?.slice(0, 10) ?? '';
+		notes = item.notes ?? '';
+		autoDecrement = !!(item.consumptionRule || item.eventCategory);
+		eventActivity = item.consumptionRule?.sourceCategory ?? item.eventCategory ?? (activities[0]?.id ?? '');
+		lastActivity = eventActivity;
+		eventEvery = String(item.consumptionRule?.unitsPerUse ?? item.unitsPerDecrement ?? 1);
+		eventQty = String(item.consumptionRule?.amountPerUse ?? item.decrementPerEvent ?? 1);
+		eventOptions = {};
+		const activity = activities.find((a) => a.id === eventActivity);
+		for (const attr of activity?.attributes.filter((a) => a.kind === 'enum') ?? []) {
+			const condition = item.consumptionRule?.conditions.find((c) => c.attr === attr.key);
+			eventOptions[attr.key] = condition?.values?.[0] ?? item.eventOption ?? '';
+		}
+		originalEventOptions = { ...eventOptions };
+		error = '';
+		notice = '';
+		await tick();
+		itemForm?.scrollIntoView({ block: 'start' });
+	}
+
+	function closeForm() {
+		showAdd = false;
+		editingItem = null;
+		error = '';
+	}
+
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
 		if (!name.trim()) { error = 'Give the item a name.'; return; }
+		const eventLinked = linkedToLogs && !!currentActivity;
+		const hasConsumeQty = consumeQty !== '' && consumeQty !== undefined && consumeQty !== null;
+		if (eventLinked && (!Number.isFinite(Number(eventQty)) || Number(eventQty) <= 0)) {
+			error = 'Use an amount greater than zero for each logged activity.'; return;
+		}
+		if (!eventLinked && consumeEvery && hasConsumeQty && (!Number.isFinite(Number(consumeQty)) || Number(consumeQty) <= 0)) {
+			error = 'Use an amount greater than zero for each consumption interval.'; return;
+		}
 		saving = true;
 		error = '';
-		const eventLinked = linkedToLogs && !!currentActivity;
+		const cadenceDays = eventLinked ? null : (consumeEvery ? Number(consumeEvery) : null);
+		const perCycle = cadenceDays !== null && hasConsumeQty ? Number(consumeQty) : null;
+		const startForSave = consumeStartedAt ? localInputToIso(consumeStartedAt) : null;
+		const startChanged = consumeStartedAt !== originalConsumeStartInput;
+		const originalRule = editingItem?.consumptionRule?.sourceCategory === currentActivity?.id
+			? (editingItem?.consumptionRule ?? null)
+			: null;
+		const selectedConditions = filterableAttributes.flatMap((at) => {
+			const selected = eventOptions[at.key] ?? '';
+			const original = originalRule?.conditions.find((cond) => cond.attr === at.key);
+			// The select shows one value, but an unchanged existing condition may
+			// contain several (formula cans match bottle *and* formula feeds).
+			if (original && selected === (originalEventOptions[at.key] ?? '')) return [original];
+			return selected ? [{ attr: at.key, values: [selected] }] : [];
+		});
+		// Keep conditions and direct-amount behaviour this form does not expose
+		// when editing an existing rule for the same activity.
+		const preservedConditions = originalRule?.conditions.filter(
+			(cond) => !filterableAttributes.some((at) => at.key === cond.attr),
+		) ?? [];
+		const consumptionRule = eventLinked && currentActivity
+			? {
+				sourceCategory: currentActivity.id,
+				match: originalRule?.match ?? 'all' as const,
+				conditions: [...preservedConditions, ...selectedConditions],
+				unitsPerUse: Math.max(1, Number(eventEvery) || 1),
+				amountPerUse: Number(eventQty) || 1,
+				amountAttr: originalRule?.amountAttr ?? null,
+			}
+			: null;
 		try {
-			await inventoryAPI.create({
-				memberId,
-				name: name.trim(),
-				category,
-				variant: variant || null,
-				quantity: quantity ? Number(quantity) : 0,
-				unit,
-				packSize: packSize ? Number(packSize) : null,
-				leadDays: leadDays ? Number(leadDays) : null,
-				// The rule in its real shape: category, conditions, ratio. Only
-				// the enum attributes the form chose a value for become
-				// conditions; this form writes whole-use ratios, so amountAttr
-				// (the direct-amount rule's field) is never set here.
-				consumptionRule: linkedToLogs && currentActivity
-					? {
-						sourceCategory: currentActivity.id,
-						match: 'all',
-						conditions: filterableAttributes
-							.map((at) => ({ attr: at.key, values: [eventOptions[at.key] ?? ''] }))
-							.filter((cond) => cond.values[0] !== ''),
-						unitsPerUse: Math.max(1, Number(eventEvery) || 1),
-						amountPerUse: Math.max(1, Number(eventQty) || 1),
-						amountAttr: null,
-					}
-					: null,
-				// With no activity, the quantity is the calendar cadence's per-period use.
-				decrementPerEvent: !linkedToLogs && consumeQty ? Number(consumeQty) : null,
-				consumeIntervalDays: consumeEvery ? Number(consumeEvery) : null,
-				expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
-			});
+			if (editingItem) {
+				const id = editingItem.id;
+				await inventoryAPI.update(id, {
+					name: name.trim(), variant: variant || null, unit,
+					packSize: packSize ? Number(packSize) : null,
+					leadDays: leadDays ? Number(leadDays) : null,
+					consumptionRule,
+					decrementPerEvent: perCycle,
+					consumeIntervalDays: cadenceDays,
+					...(cadenceDays === null || startChanged ? { consumeStartedAt: startForSave } : {}),
+					expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
+					notes: notes || null,
+				});
+				managingId = id;
+			} else {
+				await inventoryAPI.create({
+					memberId,
+					name: name.trim(), category, variant: variant || null,
+					quantity: quantity ? Number(quantity) : 0, unit,
+					packSize: packSize ? Number(packSize) : null,
+					leadDays: leadDays ? Number(leadDays) : null,
+					consumptionRule,
+					decrementPerEvent: perCycle,
+					consumeIntervalDays: cadenceDays,
+					...(cadenceDays !== null && startForSave ? { consumeStartedAt: startForSave } : {}),
+					expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
+					notes: notes || null,
+				});
+				managingId = null;
+			}
+			notice = editingItem ? 'Item settings saved.' : 'Item added.';
+			showCheckinHint = !editingItem && eventLinked && $familySettingsStore?.stockCheckinEnabled === false;
 			showAdd = false;
-			notice = 'Item added.';
-			showCheckinHint = eventLinked && $familySettingsStore?.stockCheckinEnabled === false;
+			editingItem = null;
 			await load();
+			if (managingId !== null) loadAdjustments(managingId);
 			dispatch('refresh');
 		} catch (e: any) {
-			error = e?.response?.data?.error || 'Could not add that item.';
+			error = apiError(e, editingItem ? 'Could not save those settings.' : 'Could not add that item.');
 		} finally {
 			saving = false;
 		}
@@ -592,7 +692,7 @@
 		</div>
 	{/if}
 
-	{#if error}<p class="text-danger-text text-sm mb-2">{error}</p>{/if}
+	{#if error && !showAdd}<p class="text-danger-text text-sm mb-2" role="alert">{error}</p>{/if}
 	{#if notice}<p class="text-xs text-ink-soft mb-2">{notice}</p>{/if}
 	{#if showCheckinHint && $familySettingsStore?.stockCheckinEnabled === false}
 		<p class="text-xs text-ink-soft mb-2" data-testid="stock-checkin-hint">
@@ -602,7 +702,8 @@
 	{/if}
 
 	{#if showAdd}
-		<form on:submit={save} class="border border-line-soft rounded-lg p-4 mb-4 space-y-3 bg-surface2">
+		<form bind:this={itemForm} on:submit={save} data-testid="inventory-item-form" class="border border-line-soft rounded-lg p-4 mb-4 space-y-3 bg-surface2 scroll-mt-4">
+			<h4 class="font-display font-semibold text-ink">{editingItem ? `Edit ${editingItem.name}` : 'Add an inventory item'}</h4>
 			<div>
 				<label for="inv-name" class="block text-sm font-medium text-ink-soft mb-1">Name</label>
 				<input id="inv-name" type="text" bind:value={name} required class="w-full px-3 py-2 border border-line rounded-md" placeholder="Diapers" />
@@ -614,13 +715,15 @@
 						id="inv-category"
 						list="inv-category-options"
 						bind:value={category}
-						class="w-full px-3 py-2 border border-line rounded-md"
+						on:change={categoryChanged}
+						disabled={editingItem !== null}
+						class="w-full px-3 py-2 border border-line rounded-md disabled:opacity-60"
 						placeholder="diapers, filters, or your own"
 					/>
 					<datalist id="inv-category-options">
 						{#each categories as c}<option value={c}></option>{/each}
 					</datalist>
-					<p class="text-xs text-ink-soft mt-1">Any category works — suggestions are just what your family already uses.</p>
+					<p class="text-xs text-ink-soft mt-1">{editingItem ? 'Category stays fixed when editing.' : 'Any category works — suggestions are just what your family already uses.'}</p>
 				</div>
 				<div>
 					<label for="inv-variant" class="block text-sm font-medium text-ink-soft mb-1">Variant (e.g. size)</label>
@@ -628,20 +731,33 @@
 				</div>
 			</div>
 			<div class="grid grid-cols-2 gap-3">
+				{#if editingItem === null}
+					<div>
+						<label for="inv-qty" class="block text-sm font-medium text-ink-soft mb-1">How many you have</label>
+						<input id="inv-qty" type="number" min="0" step="1" bind:value={quantity} class="w-full px-3 py-2 border border-line rounded-md" />
+					</div>
+				{/if}
 				<div>
-					<label for="inv-qty" class="block text-sm font-medium text-ink-soft mb-1">How many you have</label>
-					<input id="inv-qty" type="number" min="0" step="1" bind:value={quantity} class="w-full px-3 py-2 border border-line rounded-md" />
+					<label for="inv-unit" class="block text-sm font-medium text-ink-soft mb-1">Unit</label>
+					<input id="inv-unit" type="text" maxlength="20" bind:value={unit} required class="w-full px-3 py-2 border border-line rounded-md" placeholder="count, cups" />
+				</div>
+				<div>
+					<label for="inv-pack" class="block text-sm font-medium text-ink-soft mb-1">Pack size (optional)</label>
+					<input id="inv-pack" type="number" min="0.01" step="any" bind:value={packSize} class="w-full px-3 py-2 border border-line rounded-md" />
 				</div>
 				<div>
 					<label for="inv-lead" class="block text-sm font-medium text-ink-soft mb-1">Warn me this many days early</label>
 					<input id="inv-lead" type="number" min="0" step="1" bind:value={leadDays} class="w-full px-3 py-2 border border-line rounded-md" placeholder="7" />
 				</div>
-				<div class="sm:col-span-2">
+				{#if editingItem}
+					<p class="text-xs text-ink-soft self-center">On hand: {editingItem.quantity} {editingItem.unit}. Change the count from Manage so the correction stays in the ledger.</p>
+				{/if}
+				<div class="col-span-2">
 					<span class="block text-sm font-medium text-ink-soft mb-1">Uses up on its own</span>
 					<div class="flex items-center gap-2">
 						<div class="flex-1 min-w-[5rem]">
 							<label for="inv-consume-qty" class="sr-only">How many used up each time</label>
-							<input id="inv-consume-qty" type="number" min="1" step="1" bind:value={consumeQty} disabled={linkedToLogs} class="w-full px-3 py-2 border border-line rounded-md disabled:opacity-50" placeholder="1" />
+							<input id="inv-consume-qty" type="number" min="0" step="any" bind:value={consumeQty} disabled={linkedToLogs} class="w-full px-3 py-2 border border-line rounded-md disabled:opacity-50" placeholder="1" />
 						</div>
 						<span class="text-sm text-ink-soft shrink-0">every</span>
 						<div class="flex-1 min-w-[5rem]">
@@ -659,6 +775,11 @@
 						{/if}
 					</p>
 				</div>
+				<div class="col-span-2">
+					<label for="inv-consume-start" class="block text-sm font-medium text-ink-soft mb-1">Consumption starts (optional)</label>
+					<input id="inv-consume-start" type="datetime-local" bind:value={consumeStartedAt} disabled={linkedToLogs || !consumeEvery} class="w-full px-3 py-2 border border-line rounded-md disabled:opacity-50" />
+					<p class="text-xs text-ink-soft mt-1">Leave blank to start when you save. Choose a past date to catch up stock already used.</p>
+				</div>
 				<div>
 					<label for="inv-expiry" class="block text-sm font-medium text-ink-soft mb-1">Expires (optional)</label>
 					<input id="inv-expiry" type="date" bind:value={expiresAt} class="w-full px-3 py-2 border border-line rounded-md" />
@@ -667,10 +788,14 @@
 			</div>
 			<div>
 				<label for="inv-member" class="block text-sm font-medium text-ink-soft mb-1">Belongs to</label>
-				<select id="inv-member" bind:value={memberId} class="w-full px-3 py-2 border border-line rounded-md">
+				<select id="inv-member" bind:value={memberId} disabled={editingItem !== null} class="w-full px-3 py-2 border border-line rounded-md disabled:opacity-60">
 					<option value={null}>The whole home</option>
 					{#each members as m}<option value={Number(m.id)}>{m.name}</option>{/each}
 				</select>
+			</div>
+			<div>
+				<label for="inv-notes" class="block text-sm font-medium text-ink-soft mb-1">Notes (optional)</label>
+				<textarea id="inv-notes" bind:value={notes} maxlength="500" rows="2" class="w-full px-3 py-2 border border-line rounded-md" placeholder="Brand, storage, or reorder details"></textarea>
 			</div>
 			<div>
 				<label class="flex items-center gap-2 text-sm text-ink">
@@ -704,7 +829,7 @@
 							<label for="inv-event-every" class="text-sm text-ink-soft">Every</label>
 							<input id="inv-event-every" type="number" min="1" step="1" bind:value={eventEvery} class="w-20 px-3 py-2 border border-line rounded-md" placeholder="1" />
 							<label for="inv-per-event" class="text-sm text-ink-soft">{activityPhrase || 'logged events'}, subtract</label>
-							<input id="inv-per-event" type="number" min="1" step="1" bind:value={eventQty} class="w-20 px-3 py-2 border border-line rounded-md" placeholder="1" />
+							<input id="inv-per-event" type="number" min="0" step="any" bind:value={eventQty} class="w-20 px-3 py-2 border border-line rounded-md" placeholder="1" />
 						</div>
 					</div>
 					<p class="text-xs text-ink-soft mt-1">
@@ -713,9 +838,10 @@
 					</p>
 				{/if}
 			</div>
+			{#if error}<p class="text-danger-text text-sm" role="alert" data-testid="inventory-save-error">{error}</p>{/if}
 			<div class="flex gap-2">
-				<button type="submit" disabled={saving} class="flex-1 px-3 py-2 rounded-md bg-primary text-on-primary font-semibold disabled:opacity-50">{saving ? 'Saving…' : 'Add item'}</button>
-				<button type="button" on:click={() => (showAdd = false)} class="px-3 py-2 rounded-md bg-surface text-ink-soft">Cancel</button>
+				<button type="submit" disabled={saving} class="flex-1 h-11 px-3 rounded-md bg-primary text-on-primary font-semibold disabled:opacity-50">{saving ? 'Saving…' : editingItem ? 'Save settings' : 'Add item'}</button>
+				<button type="button" on:click={closeForm} class="h-11 px-3 rounded-md bg-surface text-ink-soft">Cancel</button>
 			</div>
 		</form>
 	{/if}
@@ -1059,6 +1185,7 @@
 							<!-- INLINE MANAGE DRAWER: Directly inside the clicked card! -->
 							{#if managingId === item.id && managing}
 								<div class="mt-2 p-3 bg-surface2 border border-line-soft rounded-lg space-y-3" data-testid="manage-panel">
+									<InventoryConsumptionDetails item={managing} />
 									<p class="text-xs text-ink-soft">
 										Counted amount{#if managing.ledgerQuantity !== null} · ledger says {managing.ledgerQuantity} {managing.unit}{/if}
 									</p>
@@ -1073,6 +1200,7 @@
 										</div>
 									</div>
 									<div class="flex flex-wrap gap-2">
+										<button type="button" on:click={() => openEdit(managing)} data-testid="edit-item" class="h-9 px-2.5 rounded-md bg-surface text-ink border border-line-soft text-xs font-semibold">Edit settings</button>
 										<button type="button" on:click={() => recount(managing)} class="px-2.5 py-1.5 rounded-md bg-primary text-on-primary text-xs font-semibold">Save count</button>
 										<button type="button" on:click={() => resetHistory(managing)} class="px-2.5 py-1.5 rounded-md bg-surface text-ink-soft text-xs border border-line-soft">Reset history</button>
 										<button type="button" on:click={() => hide(managing)} class="px-2.5 py-1.5 rounded-md bg-surface text-ink-soft text-xs border border-line-soft">Stop tracking</button>
@@ -1099,6 +1227,7 @@
 
 		{#if viewMode === 'table' && managing}
 			<div class="mt-4 p-3 bg-surface2 border border-line-soft rounded-lg space-y-3" data-testid="manage-panel">
+				<InventoryConsumptionDetails item={managing} />
 				<p class="text-xs text-ink-soft">
 					Managing {managing.name} · counted amount{#if managing.ledgerQuantity !== null} · ledger says {managing.ledgerQuantity} {managing.unit}{/if}
 				</p>
@@ -1113,6 +1242,7 @@
 					</div>
 				</div>
 				<div class="flex flex-wrap gap-2">
+					<button type="button" on:click={() => openEdit(managing)} data-testid="edit-item" class="h-9 px-2.5 rounded-md bg-surface text-ink border border-line-soft text-xs font-semibold">Edit settings</button>
 					<button type="button" on:click={() => recount(managing)} class="px-2.5 py-1.5 rounded-md bg-primary text-on-primary text-xs font-semibold">Save count</button>
 					<button type="button" on:click={() => resetHistory(managing)} class="px-2.5 py-1.5 rounded-md bg-surface text-ink-soft text-xs border border-line-soft">Reset history</button>
 					<button type="button" on:click={() => hide(managing)} class="px-2.5 py-1.5 rounded-md bg-surface text-ink-soft text-xs border border-line-soft">Stop tracking</button>

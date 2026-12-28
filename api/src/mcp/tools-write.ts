@@ -702,6 +702,84 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext): void {
 
   // ── Inventory ─────────────────────────────────────────────────────────────
   server.registerTool(
+    'create_inventory',
+    {
+      title: 'Create an inventory item',
+      description:
+        'Track a new stock item. For calendar consumption, set decrementPerEvent and consumeIntervalDays; consumeStartedAt may be an ISO 8601 date in the past to catch up stock already used.',
+      inputSchema: {
+        memberId: idField.nullable().optional().describe('The child id from list_children; omit for household stock'),
+        name: z.string().min(1).max(120),
+        category: z.string().trim().min(1).max(40).describe('A new or existing category, e.g. pet_food'),
+        variant: z.string().max(60).nullable().optional(),
+        quantity: z.number().min(0).optional().describe('Opening quantity (default 0)'),
+        unit: z.string().max(20).optional().describe('Stock unit, e.g. cups or count (default count)'),
+        packSize: z.number().positive().nullable().optional(),
+        leadDays: z.number().int().min(0).max(365).nullable().optional(),
+        decrementPerEvent: z.number().positive().nullable().optional().describe('Amount used per consumption interval'),
+        consumeIntervalDays: z.number().int().min(1).max(365).nullable().optional().describe('Days between automatic uses'),
+        consumeStartedAt: z.string().datetime().nullable().optional().describe('ISO 8601 consumption anchor (default now; may be backdated)'),
+        expiresAt: z.string().datetime().nullable().optional(),
+        notes: z.string().max(500).nullable().optional(),
+      },
+      annotations: WRITE,
+    },
+    async (args) => {
+      try {
+        const data = await callFamilyRoute<{ message: string; item: unknown }>({
+          ...ctx,
+          path: '/api/v1/inventory',
+          method: 'POST',
+          body: args,
+          tool: 'create_inventory',
+        });
+        return jsonResult({ message: data.message, item: data.item });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'update_inventory',
+    {
+      title: 'Update an inventory item',
+      description:
+        'Edit stock configuration in place without changing its quantity or ledger history. Only supplied fields change. Changing the interval without a start restarts from now. Supplying a real start keeps already-billed cycles and catches up only newly due ones; null starts a fresh clock from now.',
+      inputSchema: {
+        itemId: idField.describe('The item id, from list_inventory'),
+        name: z.string().min(1).max(120).optional(),
+        variant: z.string().max(60).nullable().optional(),
+        unit: z.string().max(20).optional(),
+        packSize: z.number().positive().nullable().optional(),
+        leadDays: z.number().int().min(0).max(365).nullable().optional(),
+        decrementPerEvent: z.number().positive().nullable().optional().describe('Amount used per consumption interval'),
+        consumeIntervalDays: z.number().int().min(1).max(365).nullable().optional().describe('Days between automatic uses; null disables the cadence'),
+        consumeStartedAt: z.string().datetime().nullable().optional().describe('ISO 8601 consumption anchor; may be backdated, null restarts from now'),
+        expiresAt: z.string().datetime().nullable().optional(),
+        notes: z.string().max(500).nullable().optional(),
+        active: z.boolean().optional().describe('False stops tracking without deleting the item or its history'),
+      },
+      annotations: UPDATE,
+    },
+    async (args) => {
+      try {
+        const { itemId, ...body } = args;
+        const data = await callFamilyRoute<{ message: string; item: unknown }>({
+          ...ctx,
+          path: `/api/v1/inventory/${itemId}`,
+          method: 'PUT',
+          body,
+          tool: 'update_inventory',
+        });
+        return jsonResult({ message: data.message, item: data.item });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  server.registerTool(
     'adjust_inventory',
     {
       title: 'Adjust inventory',
