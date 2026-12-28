@@ -563,6 +563,41 @@ describe('mcp write catalog', () => {
     expect(sc(rescheduled).appointment.scheduled_at).toBe('2026-03-08T09:00:00.000Z');
   });
 
+  it('creates and edits a backdated daily inventory item without recreating it', async () => {
+    const fam = await registerFamily('mcp-inventory-setup@example.com');
+    const { plaintext } = await mintToken(fam.token);
+    const sc = (res: any) => res.body.result.structuredContent as any;
+    const startedAt = new Date(Date.now() - 2 * 86400000).toISOString();
+
+    const created = await callTool(plaintext, 'create_inventory', {
+      name: 'Dog Food', category: 'pet_food', variant: 'Acana', quantity: 92, unit: 'cups',
+      decrementPerEvent: 4, consumeIntervalDays: 1, consumeStartedAt: startedAt,
+    });
+    expect(created.body.result.isError).toBeFalsy();
+    const item = sc(created).item;
+    expect(item.consumeIntervalDays).toBe(1);
+    expect(item.consumeStartedAt).toBe(startedAt);
+    expect(item.consumptionPerDay).toBe(4);
+    expect(item.runoutAt).toBeTruthy();
+
+    const correction = await callTool(plaintext, 'adjust_inventory', {
+      itemId: item.id, change: -8, reason: 'correction', note: 'Already used',
+    });
+    expect(sc(correction).item.quantity).toBe(84);
+    const updated = await callTool(plaintext, 'update_inventory', {
+      itemId: item.id, variant: 'Acana large breed', leadDays: 7, notes: 'Keep sealed',
+    });
+    expect(updated.body.result.isError).toBeFalsy();
+    expect(sc(updated).item.id).toBe(item.id);
+    expect(sc(updated).item.consumeStartedAt).toBe(startedAt);
+
+    const listed = await callTool(plaintext, 'list_inventory', {});
+    const row = sc(listed).items.find((i: any) => i.id === item.id);
+    expect(row.quantity).toBe(76);
+    expect(row.consumptionPerDay).toBe(4);
+    expect(row.runoutAt).toBeTruthy();
+  });
+
   it('refuses a write into another family', async () => {
     const a = await registerFamily('mcp-writes-iso-a@example.com');
     const b = await registerFamily('mcp-writes-iso-b@example.com');
@@ -585,7 +620,8 @@ describe('mcp write catalog', () => {
     expect(names).toEqual(
       expect.arrayContaining([
         'log_feed', 'log_diaper', 'log_sleep', 'log_growth', 'log_milestone', 'log_vaccination',
-        'add_journal_entry', 'create_appointment', 'add_asset', 'adjust_inventory', 'recount_inventory',
+        'add_journal_entry', 'create_appointment', 'add_asset', 'create_inventory', 'update_inventory',
+        'adjust_inventory', 'recount_inventory',
         'add_meter_reading', 'log_maintenance',
         'update_feed', 'update_diaper', 'update_sleep', 'update_growth', 'update_milestone',
         'update_vaccination', 'update_journal_entry', 'update_asset', 'update_maintenance', 'reschedule_appointment',

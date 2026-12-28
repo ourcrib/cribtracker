@@ -11,5 +11,10 @@ export async function loadRecentFeedings(memberId: number, limit = 80): Promise<
 }
 
 export function apiError(err: any, fallback: string): string {
-	return err?.response?.data?.error || fallback;
+	const data = err?.response?.data;
+	const responseError = data?.error;
+	if (typeof responseError === 'string' && responseError) return responseError;
+	// Hono's zod validator returns the ZodError object rather than a flat string.
+	// Surface its first actionable issue instead of rendering [object Object].
+	return responseError?.issues?.[0]?.message || data?.issues?.[0]?.message || fallback;
 }

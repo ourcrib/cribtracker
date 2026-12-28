@@ -46,7 +46,7 @@ export const inventoryAPI = {
 		/** Flattened Phase-1 fields, still accepted; ignored when consumptionRule is present. */
 		eventCategory?: string | null; eventOption?: string | null; unitsPerDecrement?: number | null;
 		decrementPerEvent?: number | null; consumeIntervalDays?: number | null;
-		expiresAt?: string | null; notes?: string | null;
+		consumeStartedAt?: string | null; expiresAt?: string | null; notes?: string | null;
 	}) => api.post('/inventory', data),
 	update: (id: number, data: Partial<{
 		name: string; variant?: string | null; unit: string; packSize?: number | null;
@@ -55,7 +55,8 @@ export const inventoryAPI = {
 		consumptionRule?: Omit<ConsumptionRule, 'consumeCarry'> | null;
 		eventCategory?: string | null; eventOption?: string | null;
 		unitsPerDecrement?: number | null; decrementPerEvent?: number | null;
-		consumeIntervalDays?: number | null; expiresAt?: string | null; notes?: string | null; active: boolean;
+		consumeIntervalDays?: number | null; consumeStartedAt?: string | null;
+		expiresAt?: string | null; notes?: string | null; active: boolean;
 	}>) => api.put(`/inventory/${id}`, data),
 	// The logged activities an item can be consumed by — served by the API so
 	// the picker never offers an activity that would not actually fire.
