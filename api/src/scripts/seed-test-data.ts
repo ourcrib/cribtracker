@@ -82,12 +82,11 @@ async function seedTestData() {
     // implies — the same template a real member gets, so a preview exercises
     // the stage model rather than the fallback list. (An adult used to land on
     // the child default, which made the vitamins tile look broken.)
-    const member1Result = await familyDb.execute({
+    await familyDb.execute({
       sql: `INSERT INTO family_members (household_id, name, member_type, birth_date, gender, stage, categories)
             VALUES (?, ?, ?, ?, ?, ?, ?)`,
       args: [NAMESPACE_HOUSEHOLD_ID, 'Baby Test', 'child', '2024-01-01', 'other', null, JSON.stringify(categoryTemplate(null))],
     });
-    const member1Id = Number(member1Result.lastInsertRowid);
 
     await familyDb.execute({
       sql: `INSERT INTO family_members (household_id, name, member_type, birth_date, gender, stage, categories)

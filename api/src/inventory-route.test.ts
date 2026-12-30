@@ -76,7 +76,6 @@ describe('inventory: the diaper journey', () => {
 		// Record usage over a few days so a real rate exists.
 		const item = (await call('GET', token, '/api/v1/inventory')).body.items.find((i: any) => i.variant === '3');
 		const now = Date.now();
-		const day = 24 * 60 * 60 * 1000;
 		for (let d = 4; d >= 1; d--) {
 			await call('POST', token, `/api/v1/inventory/${item.id}/adjust`, {
 				change: -6, reason: 'used', note: 'bulk entry for the day',
@@ -282,7 +281,6 @@ describe('inventory: the diaper journey', () => {
 it('does not fire a size-up rule on a member\'s non-diaper stock', async () => {
 		// Both items belong to the same child, so both see the same sizes and
 		// weights. Only diaper stock should be told about outgrowing a size.
-		const item = (await call('GET', token, '/api/v1/inventory')).body.items.find((i: any) => i.variant === '3');
 		const other = await call('POST', token, '/api/v1/inventory', {
 			memberId, name: 'Wipes', category: 'baby_care', quantity: 5,
 		});

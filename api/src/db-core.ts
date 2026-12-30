@@ -40,8 +40,6 @@ export const DEFAULT_BREAST_TIMER_AUTO_STOP_MINUTES = 30;
 // DB filename and path parameter. Never derived from user input.
 export const FAMILY_ID_RE = /^[A-Za-z0-9-]{10,64}$/;
 
-const MAX_FAMILY_CLIENTS = 16;
-
 // HKDF accepts an IKM of any length, so a short key would boot happily and
 // silently derive every family subkey from a low-entropy secret. Enforce it.
 const MASTER_KEY_HEX_LENGTH = 64;

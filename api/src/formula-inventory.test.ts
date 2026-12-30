@@ -166,7 +166,7 @@ describe('migration 48: referenced formulas become inventory items', () => {
 		});
 		const fid = (jwt.decode(reg.body.token) as any).familyId as string;
 		const fdb = getFamilyClient(fid);
-		const member = await call('POST', reg.body.token, `/api/v1/families/${fid}/members`, {
+		await call('POST', reg.body.token, `/api/v1/families/${fid}/members`, {
 			name: 'Backfill Baby', birthDate: '2026-02-01T00:00:00.000Z', gender: 'female',
 		});
 		const subjectId = Number((await fdb.execute({ sql: 'SELECT id FROM subjects LIMIT 1' })).rows[0].id);

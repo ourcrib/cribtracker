@@ -16,7 +16,7 @@
 
 import { getFamilyClient } from './namespaces';
 import { optionValueOf } from './routes/events';
-import { familyRecipients, type Recipient } from './inventory-eval';
+import { familyRecipients } from './inventory-eval';
 import { getAppSettings, smtpConfigured, sendMail, baseUrl } from './mail';
 import { renderUpcomingAppointmentsEmail, type AppointmentEmailLine } from './mail-templates';
 import { effectiveTimezone, withinSendHour, zonedParts } from './timezone';

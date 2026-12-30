@@ -1,7 +1,7 @@
 // src/inventory-signals.test.ts
 import { describe, it, expect } from 'vitest';
 import {
-	SIGNALS, signalByName, compare, evaluateRules, type InventoryRule, type RuleState, type SignalContext,
+	SIGNALS, signalByName, compare, evaluateRules, type InventoryRule, type SignalContext,
 } from './inventory-signals';
 import { MS_PER_DAY } from './inventory';
 

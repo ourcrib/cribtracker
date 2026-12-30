@@ -1473,7 +1473,7 @@ function buildSnippet(text: string, tokens: string[], maxLen = 180): string {
 	if (at === -1) return source.length > maxLen ? `${source.slice(0, maxLen)}…` : source;
 	const half = Math.floor(maxLen / 2);
 	let start = Math.max(0, at - half);
-	let end = Math.min(source.length, start + maxLen);
+	const end = Math.min(source.length, start + maxLen);
 	start = Math.max(0, end - maxLen);
 	const prefix = start > 0 ? '…' : '';
 	const suffix = end < source.length ? '…' : '';

@@ -3,10 +3,8 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { resolveTrackableMember, type MemberScope } from '../member-scope';
 import { type AuthEnv } from '../auth';
-import { sendMail, getAppSettings, smtpConfigured, baseUrl } from '../mail';
 import { NAMESPACE_HOUSEHOLD_ID } from '../db-core';
-import { renderInventoryAlertsEmail } from '../mail-templates';
-import { consumptionRate, coverForecast, cadenceRate, dueCycles, nextConsumptionAt, MS_PER_DAY, type AdjustmentRow } from '../inventory';
+import { consumptionRate, coverForecast, cadenceRate, nextConsumptionAt, type AdjustmentRow } from '../inventory';
 import { emitActivity, parseConsumptionConditions, parseRuleMatch } from '../inventory-consume';
 import {
 	SOURCES,
@@ -1568,7 +1566,6 @@ inventoryRoutes.post('/rules', zValidator('json', ruleSchema), async (c) => {
 
 inventoryRoutes.put('/rules/:id{[0-9]+}', zValidator('json', ruleUpdateSchema), async (c) => {
 	const db = c.get('db');
-	const userId = c.get('userId');
 	const id = Number(c.req.param('id'));
 	const body = c.req.valid('json');
 	if (body.signal && !signalByName(body.signal)) {

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import type { SubjectRow, SleepAggRow, DiaperAggRow, FeedingAggRow } from '../db-types';
+import type { SubjectRow, DiaperAggRow, FeedingAggRow } from '../db-types';
 import { resolveTrackableMember, attachCreatedBy } from '../member-scope';
 import { type AuthEnv } from '../auth';
 import { NAMESPACE_HOUSEHOLD_ID, DEFAULT_FEED_GROUPING_MINUTES } from '../db-core';

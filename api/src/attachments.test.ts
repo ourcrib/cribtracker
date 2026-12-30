@@ -3,7 +3,6 @@
 // Attachments are the encrypted path, so these cover the tenancy boundary as
 // much as the round trip.
 import { describe, it, expect, beforeAll } from 'vitest';
-import jwt from 'jsonwebtoken';
 import app from './server';
 
 async function call(method: string, token: string, path: string, body?: unknown) {
@@ -33,7 +32,6 @@ async function upload(token: string, refType: string, refId: number, name: strin
 }
 
 let token = '';
-let familyId = '';
 let appointmentId = 0;
 let subjectId = 0;
 
@@ -42,7 +40,6 @@ beforeAll(async () => {
 		email: 'attach@example.com', password: 'StrongP4ss!', firstName: 'Att', lastName: 'Acher',
 	});
 	token = reg.body.token;
-	familyId = (jwt.decode(token) as any).familyId as string;
 
 	const pet = await call('POST', token, '/api/v1/families/members', { type: 'pet', name: 'Rex' });
 	subjectId = pet.body.member.id;
