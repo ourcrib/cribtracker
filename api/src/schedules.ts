@@ -155,7 +155,6 @@ export function seasonalStatus(
 	entries: readonly string[],
 	skips: ReadonlyMap<string, string | null>,
 	today: string,
-	leadDays: number,
 ): SeasonalStatus {
 	const year = Number(today.slice(0, 4));
 	const windows = [year - 1, year, year + 1].map((y) => seasonalWindow(condition.start, condition.end, y));
@@ -359,7 +358,7 @@ export function evaluateCondition(
 		};
 	}
 
-	const season = seasonalStatus(condition, input.entries, input.skips, input.today, input.leadDays);
+	const season = seasonalStatus(condition, input.entries, input.skips, input.today);
 	const label = `${formatMonthDay(season.window.start)} – ${formatMonthDay(season.window.end)}`;
 	let state: ConditionState = 'ok';
 	let detail: string;
@@ -402,7 +401,7 @@ export function evaluateSchedule(input: ScheduleEvalInput): ScheduleStatus {
 	const seasonCondition = input.conditions.find((c) => c.kind === 'seasonal');
 	const season =
 		seasonCondition && seasonCondition.kind === 'seasonal'
-			? seasonalStatus(seasonCondition, input.entries, input.skips, input.today, input.leadDays)
+			? seasonalStatus(seasonCondition, input.entries, input.skips, input.today)
 			: null;
 
 	if (!conditions.length) {

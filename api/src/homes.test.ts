@@ -6,7 +6,6 @@
 // rows. Family scoping follows the homes route: reads for every member,
 // writes for owner/admin.
 import { describe, it, expect, beforeAll } from 'vitest';
-import jwt from 'jsonwebtoken';
 import app from './server';
 
 async function call(method: string, token: string, path: string, body?: unknown) {
@@ -47,12 +46,10 @@ async function register(email: string) {
 describe('homes management', () => {
 	let token = '';
 	let otherToken = '';
-	let familyId = '';
 
 	beforeAll(async () => {
 		token = await register('homes-editor@example.com');
 		otherToken = await register('homes-other@example.com');
-		familyId = (jwt.decode(token) as any).familyId as string;
 	});
 
 	it('answers with the lazily seeded primary home', async () => {

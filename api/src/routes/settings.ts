@@ -77,7 +77,6 @@ settingsRoutes.put('/', zValidator('json', updateSettingsSchema), async (c) => {
 		inactivityRetirementEnabled, inactivityRetirementDays,
 	} = c.req.valid('json');
 
-	const current = await getAppSettings();
 	const updates: string[] = [];
 	const params: Array<number | string | null> = [];
 	const set = (col: string, v: number | string | null | undefined) => {

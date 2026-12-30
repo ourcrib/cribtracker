@@ -192,7 +192,7 @@ export function normalizeText(raw: string | null | undefined): string {
 	if (!raw) return '';
 	return raw
 		.replace(/\r\n?/g, '\n')
-		.replace(/\u0000/g, '')
+		.replaceAll('\u0000', '')
 		.replace(/[^\S\n]+/g, ' ')
 		.replace(/ *\n */g, '\n')
 		.replace(/\n{2,}/g, '\n')

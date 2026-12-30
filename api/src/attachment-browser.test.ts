@@ -4,7 +4,6 @@
 // listing with avatar exclusion + record enrichment, marker clearing on
 // delete, record-delete attachment cleanup, and GET /:id on the camel trio.
 import { describe, it, expect, beforeAll } from 'vitest';
-import jwt from 'jsonwebtoken';
 import app from './server';
 
 async function call(method: string, token: string, path: string, body?: unknown) {

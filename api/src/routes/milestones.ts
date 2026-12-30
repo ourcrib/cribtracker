@@ -328,7 +328,6 @@ milestoneRoutes.get('/trends', async (c) => {
     const userId = c.get('userId');
     const db = c.get('db');
     const memberId = parseInt(c.req.query('memberId') || '0');
-    const category = c.req.query('category') || '';
     const days = parseInt(c.req.query('days') || '30');
 
     if (!memberId) return c.json({ error: 'memberId is required' }, 400);

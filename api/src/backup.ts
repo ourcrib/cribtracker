@@ -162,7 +162,6 @@ function encryptFile(source: string, dest: string, passphrase: string): void {
 
 export function decryptFile(source: string, dest: string, passphrase: string): void {
   const raw = fs.readFileSync(source);
-  const header = CIPHER_MAGIC.length + SALT_BYTES + IV_BYTES + TAG_BYTES;
   if (raw.subarray(0, CIPHER_MAGIC.length).compare(CIPHER_MAGIC) !== 0) {
     throw new Error('not a CribTracker encrypted backup (bad magic)');
   }
@@ -214,7 +213,9 @@ export async function restoreBackup(options: RestoreOptions): Promise<RestoreRes
       const proc = await execFile('tar', ['-xzf', source, '-C', workDir], { timeout: 300_000 });
       for (const stream of [proc.stdout, proc.stderr]) {
         if (!stream) continue;
-        for await (const _ of stream) {
+        for await (const chunk of stream) {
+          // Drain tar's output so a full pipe cannot stall extraction.
+          void chunk;
         }
       }
     } catch (error) {

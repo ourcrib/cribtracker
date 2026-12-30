@@ -535,8 +535,25 @@ describe('mcp write catalog', () => {
     const reading = await callTool(plaintext, 'add_meter_reading', { meterId: meter.meter.id, value: 12345 });
     expect(sc(reading).meter).toBeTruthy();
 
-    // Maintenance
-    const entry = await callTool(plaintext, 'log_maintenance', { assetId: assetRec.id, task: 'Oil change', performedAt: '2026-02-01', cost: 5000 });
+    // Recurring maintenance: whichever of six months or 10,000 km comes first.
+    const schedule = await callTool(plaintext, 'create_schedule', {
+      assetId: assetRec.id,
+      task: 'Oil change',
+      conditions: [
+        { kind: 'interval', every: 6, unit: 'months' },
+        { kind: 'meter', meterId: meter.meter.id, every: 10000 },
+      ],
+      match: 'any',
+      leadDays: 30,
+    });
+    const scheduleRec = sc(schedule).schedule;
+    expect(scheduleRec.assetId).toBe(assetRec.id);
+    expect(scheduleRec.conditions).toHaveLength(2);
+    expect(scheduleRec.leadDays).toBe(30);
+    expect(scheduleRec.status).toBeTruthy();
+
+    // Maintenance linked to the schedule moves its next-due baseline.
+    const entry = await callTool(plaintext, 'log_maintenance', { assetId: assetRec.id, scheduleId: scheduleRec.id, task: 'Oil change', performedAt: '2026-02-01', cost: 5000 });
     const entryRec = sc(entry).entry;
     expect(entryRec.task).toBe('Oil change');
     const entryUpd = await callTool(plaintext, 'update_maintenance', { entryId: entryRec.id, notes: 'synthetic' });
@@ -622,7 +639,7 @@ describe('mcp write catalog', () => {
         'log_feed', 'log_diaper', 'log_sleep', 'log_growth', 'log_milestone', 'log_vaccination',
         'add_journal_entry', 'create_appointment', 'add_asset', 'create_inventory', 'update_inventory',
         'adjust_inventory', 'recount_inventory',
-        'add_meter_reading', 'log_maintenance',
+        'add_meter_reading', 'create_schedule', 'log_maintenance',
         'update_feed', 'update_diaper', 'update_sleep', 'update_growth', 'update_milestone',
         'update_vaccination', 'update_journal_entry', 'update_asset', 'update_maintenance', 'reschedule_appointment',
       ]),

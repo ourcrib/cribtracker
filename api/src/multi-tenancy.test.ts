@@ -1,9 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import jwt from 'jsonwebtoken';
 import app from './server';
-import { ensureRegistry, getFamilyClient } from './namespaces';
-
-const JWT_SECRET = process.env.JWT_SECRET ?? 'cribtracker-test-secret';
+import { getFamilyClient } from './namespaces';
 
 async function postJson(token: string, path: string, body: unknown) {
 	const res = await app.fetch(

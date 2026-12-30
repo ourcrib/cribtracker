@@ -8,7 +8,6 @@
 // retry does not succeed (failed, empty) leaving earlier text intact, the
 // validation boundary, and the tenancy boundary.
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
-import jwt from 'jsonwebtoken';
 import app from './server';
 import { setOcrExtractor } from './ocr';
 

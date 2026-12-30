@@ -32,7 +32,6 @@ let token = '';
 let memberId = 0;
 
 async function reminderFor(category: string): Promise<any> {
-	const familyId = (jwt.decode(token) as any).familyId as string;
 	const made = await call('POST', token, '/api/v1/reminders', {
 		kind: 'inactivity', category, targetType: 'member', targetId: memberId, hours: 3,
 	});

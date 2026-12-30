@@ -1,9 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { rm } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { type AuthEnv, jwtSecret } from '../auth';
@@ -29,20 +27,6 @@ let avatarBlobs: EncryptedBlobStore | null = null;
 function avatarStore(): EncryptedBlobStore {
 	if (!avatarBlobs) avatarBlobs = EncryptedBlobStore.fromEnv();
 	return avatarBlobs;
-}
-
-// Avatar files are stored without an extension (see handleUploadAvatar), and
-// no mime column exists to round-trip the upload's claimed type, so serving
-// one back requires sniffing the real bytes. "image/*" is not a valid
-// Content-Type (only meaningful in an Accept header) and made every avatar
-// fail to render.
-function sniffImageMime(buf: Buffer): string {
-	if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
-	if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
-	if (buf.length >= 6 && buf.toString('ascii', 0, 3) === 'GIF' && (buf.toString('ascii', 3, 6) === '87a' || buf.toString('ascii', 3, 6) === '89a')) return 'image/gif';
-	if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
-	if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) return 'image/bmp';
-	return 'application/octet-stream';
 }
 
 const familyRoutes = new Hono<AuthEnv>();
@@ -1254,7 +1238,6 @@ async function handleAnonymizedPreview(c: Context<AuthEnv>) {
 
 // GET /export — JSON export (owner/admin)
 async function handleExportFamily(c: Context<AuthEnv>) {
-	const userId = c.get('userId');
 	const registryFamilyId = c.get('familyId');
 	const db = c.get('db');
 

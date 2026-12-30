@@ -169,7 +169,6 @@ export function parseNarababyCsv(text: string): NarababyImport {
 	for (const line of lines.slice(1)) {
 		const r = rowToRecord(header, line);
 		const type = r['Type'] ?? '';
-		const profileKey = r['_profileKey'] ?? '';
 		const activityKey = r['_activityKey'] ?? '';
 		const start = isoFromEpochOrLocal(r['Start Date/time (Epoch)'], r['Start Date/time']);
 		if (!start) {

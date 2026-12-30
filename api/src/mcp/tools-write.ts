@@ -4,8 +4,8 @@
 // Record categories (feedings, diapers, sleep, growth, milestones,
 // vaccinations, journal) share one registration helper — they are the same
 // create-then-update shape over `category-routes.ts`. The rest (appointments,
-// assets, inventory, meters, maintenance) get bespoke tools because their
-// routes are bespoke.
+// assets, meters, schedules, maintenance, inventory) get bespoke tools because
+// their routes are bespoke.
 //
 // There is no delete tool. A delete is destructive and irreversible, and it
 // deserves its own design (provenance, confirmation) rather than riding in on
@@ -23,6 +23,24 @@ const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: fal
 const UPDATE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true } as const;
 
 type Shape = z.ZodRawShape;
+
+const scheduleCondition = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('interval'),
+    every: z.number().int().positive().max(3650).describe('Repeat after this many days or months'),
+    unit: z.enum(['days', 'months']),
+  }),
+  z.object({
+    kind: z.literal('meter'),
+    meterId: z.number().int().positive().describe('A meter on the same asset, from list_meters'),
+    every: z.number().positive().max(1_000_000).describe('Repeat after this many meter units'),
+  }),
+  z.object({
+    kind: z.literal('seasonal'),
+    start: z.string().regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/, 'Use MM-DD').describe('Window start (MM-DD)'),
+    end: z.string().regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/, 'Use MM-DD').describe('Window end (MM-DD)'),
+  }),
+]);
 
 interface RecordWriteSpec {
   /** The /api/v1 route segment. */
@@ -582,6 +600,39 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext): void {
           tool: 'add_meter_reading',
         });
         return jsonResult({ meter: data.meter });
+      } catch (err) {
+        return toolError(err);
+      }
+    },
+  );
+
+  // ── Maintenance schedules ─────────────────────────────────────────────────
+  server.registerTool(
+    'create_schedule',
+    {
+      title: 'Create a maintenance schedule',
+      description:
+        'Create a recurring maintenance schedule on an asset. Use an interval condition for every N days/months, a meter condition for every N units, or a seasonal condition for a yearly MM-DD window. Combine conditions with match=any (whichever comes first) or match=all.',
+      inputSchema: {
+        assetId: idField.describe('The asset id, from list_assets'),
+        task: z.string().trim().min(1).max(200).describe('The recurring task, e.g. "Oil change"'),
+        conditions: z.array(scheduleCondition).min(1).max(10),
+        match: z.enum(['any', 'all']).optional().describe('any: first trigger wins (default); all: every trigger must be due'),
+        leadDays: z.number().int().min(0).max(365).optional().describe('Days of advance warning (default 14)'),
+      },
+      annotations: WRITE,
+    },
+    async (args) => {
+      try {
+        const { assetId, ...body } = args;
+        const data = await callFamilyRoute<{ schedule: unknown }>({
+          ...ctx,
+          path: `/api/v1/home-assets/${assetId}/schedules`,
+          method: 'POST',
+          body,
+          tool: 'create_schedule',
+        });
+        return jsonResult({ schedule: data.schedule });
       } catch (err) {
         return toolError(err);
       }
