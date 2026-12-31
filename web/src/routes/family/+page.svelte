@@ -656,33 +656,32 @@
 		{#if $overdueReminders.length > 0}
 			{@const first = $overdueReminders[0]}
 			{@const rest = $overdueReminders.slice(1)}
-			<div class="bg-surface rounded-xl shadow-sm border border-line-soft border-l-4 border-l-danger-line px-3.5 py-2.5 mb-4" data-testid="reminders-banner">
-				<div class="flex items-center justify-between gap-3">
-					<p class="min-w-0 text-sm font-semibold text-ink truncate">
+			<div class="bg-danger border border-danger-line text-danger-text rounded-lg px-3 py-1.5 mb-3" data-testid="reminders-banner">
+				<div class="flex items-center justify-between gap-2.5">
+					<p class="min-w-0 text-xs sm:text-sm font-semibold text-danger-text truncate">
 						{reminderTitle(first)}
 					</p>
 					<div class="flex items-center gap-1.5 shrink-0">
 						{#if first.kind === 'interval' && first.conditions.length === 0}
-							<button type="button" on:click={() => remindDone(first)} disabled={completingReminderId === first.id} class="h-9 px-3 rounded-md bg-primary text-on-primary text-xs font-semibold disabled:opacity-50">Done</button>
+							<button type="button" on:click={() => remindDone(first)} disabled={completingReminderId === first.id} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 disabled:opacity-50">Done</button>
 						{:else}
-							<button type="button" on:click={() => remindLog(first)} class="h-9 px-3 rounded-md bg-primary text-on-primary text-xs font-semibold">Log {categoryLabel(first.conditions[0]?.category)}</button>
+							<button type="button" on:click={() => remindLog(first)} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2">Log {categoryLabel(first.conditions[0]?.category)}</button>
 						{/if}
 						{#if rest.length > 0}
-							<button type="button" on:click={() => (remindersExpanded = !remindersExpanded)} class="h-9 px-2.5 rounded-md bg-surface2 text-ink-soft hover:text-ink text-xs font-semibold">+{rest.length} more</button>
+							<button type="button" on:click={() => (remindersExpanded = !remindersExpanded)} class="h-9 px-2 rounded-md text-xs font-semibold text-danger-text underline underline-offset-2">{remindersExpanded ? 'Hide' : `+${rest.length}`}</button>
 						{/if}
-						<a href="/notifications" class="h-9 px-2.5 rounded-md inline-flex items-center text-xs font-semibold text-ink-soft hover:text-ink">All →</a>
 					</div>
 				</div>
 				{#if remindersExpanded && rest.length > 0}
-					<ul class="mt-2 pt-2 border-t border-line-soft space-y-2">
+					<ul class="mt-1.5 pt-1.5 border-t border-danger-line/30 space-y-1.5">
 						{#each rest as o (o.id)}
-							<li class="flex items-center justify-between gap-3">
-								<p class="min-w-0 text-sm text-ink truncate">{reminderTitle(o)}</p>
+							<li class="flex items-center justify-between gap-2.5">
+								<p class="min-w-0 text-xs sm:text-sm font-medium text-danger-text truncate">{reminderTitle(o)}</p>
 								<div class="shrink-0">
 									{#if o.kind === 'interval' && o.conditions.length === 0}
-										<button type="button" on:click={() => remindDone(o)} disabled={completingReminderId === o.id} class="h-9 px-3 rounded-md bg-primary text-on-primary text-xs font-semibold disabled:opacity-50">Done</button>
+										<button type="button" on:click={() => remindDone(o)} disabled={completingReminderId === o.id} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 disabled:opacity-50">Done</button>
 									{:else}
-										<button type="button" on:click={() => remindLog(o)} class="h-9 px-3 rounded-md bg-primary text-on-primary text-xs font-semibold">Log {categoryLabel(o.conditions[0]?.category)}</button>
+										<button type="button" on:click={() => remindLog(o)} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2">Log {categoryLabel(o.conditions[0]?.category)}</button>
 									{/if}
 								</div>
 							</li>

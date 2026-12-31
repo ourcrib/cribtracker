@@ -180,15 +180,14 @@
 		}
 	}
 
-	async function markDone(id: number) {
-		try {
-			await remindersAPI.done(id);
-			notify('Reminder marked done');
-			await load();
-			dispatch('changed');
-		} catch (e: any) {
-			fail(e?.response?.data?.error || 'Could not mark that done.');
-		}
+	/** The rule currently loaded in the edit form, if editing one. */
+	function editingRule(): Reminder | undefined {
+		return editingId === null ? undefined : rules.find((r) => r.id === editingId);
+	}
+
+	async function toggleEditingEnabled() {
+		const rule = editingRule();
+		if (rule) await toggleEnabled(rule);
 	}
 
 	async function remove(id: number) {
@@ -235,12 +234,7 @@
 							{#if lastDone(rule)}<span class="text-ink-soft"> · {lastDone(rule)}</span>{/if}
 						</span>
 						<span class="shrink-0 flex items-center gap-1.5">
-							{#if rule.kind === 'interval' && rule.conditions.length === 0}
-								<button type="button" on:click={() => markDone(rule.id)} class="h-9 px-2.5 rounded-md border border-line text-xs font-semibold text-ink hover:bg-surface">Done</button>
-							{/if}
-							<button type="button" on:click={() => toggleEnabled(rule)} class="h-9 px-2.5 rounded-md border border-line text-xs text-ink-soft hover:text-ink" aria-label={rule.enabled ? 'Pause' : 'Resume'}>{rule.enabled ? 'Pause' : 'Resume'}</button>
 							<button type="button" on:click={() => startEdit(rule)} class="h-9 px-2.5 rounded-md border border-line text-xs text-ink-soft hover:text-ink">Edit</button>
-							<button type="button" on:click={() => remove(rule.id)} class="h-9 px-2.5 rounded-md border border-line text-xs text-ink-soft hover:text-ink">Remove</button>
 						</span>
 					</li>
 				{/each}
@@ -250,6 +244,12 @@
 		{#if showForm}
 			<form on:submit={save} class="space-y-3 border border-line-soft rounded-lg p-3">
 				<div class="text-sm font-semibold text-ink">{editingId === null ? 'New rule' : 'Edit rule'}</div>
+				{#if editingId !== null}
+					<div class="flex items-center gap-2">
+						<button type="button" on:click={toggleEditingEnabled} class="h-9 px-2.5 rounded-md border border-line text-xs text-ink-soft hover:text-ink">{editingRule()?.enabled ? 'Pause' : 'Resume'}</button>
+						<button type="button" on:click={() => { if (editingId !== null) remove(editingId); }} class="h-9 px-2.5 rounded-md border border-line text-xs text-danger-text hover:text-ink">Remove</button>
+					</div>
+				{/if}
 				<div class="flex flex-wrap items-end gap-2">
 					<div>
 						<label for="ar-kind" class="block text-xs text-ink-soft mb-1">Kind</label>

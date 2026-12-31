@@ -188,7 +188,6 @@
 					</span>
 					<span class="ml-auto shrink-0 flex items-center gap-2">
 						<button type="button" on:click={() => startEdit(rule)} class="h-9 px-2.5 rounded-md border border-line text-xs text-ink-soft hover:text-ink">Edit</button>
-						<button type="button" on:click={() => remove(rule.id)} class="h-9 px-2.5 rounded-md border border-line text-xs text-ink-soft hover:text-danger-text">Remove</button>
 					</span>
 				</li>
 			{/each}
@@ -236,6 +235,9 @@
 			<button type="submit" disabled={busy} class="px-3 rounded-md bg-primary text-on-primary text-sm font-semibold h-9">
 				{editingId === null ? 'Add' : 'Save'}
 			</button>
+			{#if editingId !== null}
+				<button type="button" on:click={() => { if (editingId !== null) remove(editingId); }} class="px-3 rounded-md border border-line text-xs text-danger-text hover:text-ink h-9">Remove</button>
+			{/if}
 		</form>
 		{#if signalMeta}
 			<p class="text-xs text-ink-soft mt-2">{signalMeta.describe}</p>

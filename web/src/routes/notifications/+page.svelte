@@ -16,8 +16,6 @@
 	import { notify, fail, dismissFeedback } from '$lib/stores/feedback';
 	import { refreshNotificationCount } from '$lib/stores/notificationCount';
 
-	type Tab = 'active' | 'completed' | 'rules';
-
 	let loaded = false;
 	let error = '';
 	let inventoryAlerts: InventoryAlert[] = [];
@@ -27,10 +25,10 @@
 	let sending = false;
 	let schedule: NotifySchedule | null = null;
 
-	// The Active segment's "Recently completed" strip (unfiltered, top 5).
+	// Top 5 unfiltered completions for the slim "Completed" summary bar.
 	let recentCompletions: CompletionItem[] = [];
 
-	// The Completed segment's filtered, paginated history.
+	// The expandable history: filtered, paginated.
 	let historyItems: CompletionItem[] = [];
 	let completionTotal = 0;
 	let completionLimit = 25;
@@ -41,9 +39,9 @@
 	let members: { id: number; name: string; trackable: boolean }[] = [];
 	let familyId: string | null = null;
 
-	// Which segment is showing; mirrors `?tab=` so deep links land on a segment.
-	let tab: Tab = 'active';
-	const TAB_LIST: Tab[] = ['active', 'completed', 'rules'];
+	// The collapsible Completed history is closed by default.
+	let historyOpen = false;
+	let historyLoaded = false;
 
 	// The in-place LogDrawer for condition-backed reminders.
 	let logOpen = false;
@@ -116,9 +114,15 @@
 			historyItems = reset ? fresh : [...historyItems, ...fresh];
 			completionTotal = Number(res.data.total ?? 0);
 			completionHasMore = Boolean(res.data.hasMore);
+			historyLoaded = true;
 		} catch (e: any) {
 			error = e?.response?.data?.error || 'Could not load completion history.';
 		}
+	}
+
+	function toggleHistory() {
+		historyOpen = !historyOpen;
+		if (historyOpen && !historyLoaded) void loadCompletions(true);
 	}
 
 	async function loadMembers() {
@@ -139,9 +143,7 @@
 		} catch { members = []; }
 	}
 
-	/** The member a family-wide condition rule should log against: the starred
-	 * member, falling back to the first trackable one, so LogDrawer never opens
-	 * to the "Choose a family member first." dead end. */
+	/** The member a family-wide condition rule should log against. */
 	function defaultLogMemberId(): number | null {
 		let starred: number | null = null;
 		try {
@@ -151,16 +153,6 @@
 		const pick = (id: number | null) => members.find((m) => m.id === id) ?? null;
 		const chosen = pick(starred) ?? members.find((m) => m.trackable) ?? members[0];
 		return chosen ? chosen.id : null;
-	}
-
-	function setTab(next: Tab) {
-		tab = next;
-		if (next === 'completed') void loadCompletions(true);
-		// Keep the URL shareable without a full navigation.
-		const url = new URL(window.location.href);
-		if (next === 'active') url.searchParams.delete('tab');
-		else url.searchParams.set('tab', next);
-		window.history.replaceState({}, '', url.toString());
 	}
 
 	// ── Active: complete / log actions ────────────────────────────────────────
@@ -242,7 +234,7 @@
 				await remindersAPI.deleteCompletion(item.id);
 				notify('Completion undone');
 				await load();
-				if (tab === 'completed') await loadCompletions(true);
+				if (historyLoaded) await loadCompletions(true);
 			} catch (e: any) {
 				fail(e?.response?.data?.error || 'Could not undo that completion.');
 			}
@@ -263,6 +255,13 @@
 	}
 
 	// ── descriptions ──────────────────────────────────────────────────────────
+
+	function conciseMeta(r: Reminder): string {
+		if (r.kind === 'inactivity' || r.conditions?.length) {
+			return `${r.targetId ? memberNameFor(r.targetId) : 'anyone'} · ${sinceLabel(r)}`;
+		}
+		return `every ${r.intervalDays}d · ${sinceLabel(r)}`;
+	}
 
 	function describe(r: Reminder): string {
 		if (r.kind === 'inactivity') {
@@ -343,14 +342,19 @@
 		dismissFeedback();
 		void load();
 		void loadMembers();
-		// Deep-link segments: ?tab=completed / ?tab=rules.
-		const initial = new URL(window.location.href).searchParams.get('tab');
-		if (initial === 'completed' || initial === 'rules') setTab(initial);
+		// Deep-link: ?tab=completed or #completed opens the history drawer.
+		const url = new URL(window.location.href);
+		if (url.searchParams.get('tab') === 'completed' || url.hash === '#completed') {
+			historyOpen = true;
+			void loadCompletions(true);
+		}
 	});
 
 	afterNavigate(({ to }) => {
-		const t = to?.url.searchParams.get('tab');
-		if (t === 'completed' || t === 'rules') setTab(t);
+		if (to?.url.searchParams.get('tab') === 'completed' || to?.url.hash === '#completed') {
+			historyOpen = true;
+			void loadCompletions(true);
+		}
 	});
 </script>
 
@@ -358,218 +362,167 @@
 
 <FeedbackToasts />
 
-<div class="max-w-4xl mx-auto px-4 py-4 md:py-6">
-	<div class="mb-4">
-		<h1 class="text-2xl font-display font-semibold text-ink">Notifications</h1>
-		<p class="text-sm text-ink-soft mt-1">What needs attention, what you have already handled, and the rules behind it.</p>
-	</div>
+<div class="max-w-2xl mx-auto px-4 py-4 md:py-6">
+	<h1 class="text-xl font-display font-semibold text-ink mb-3">Notifications</h1>
 
 	{#if error}<p class="text-sm text-danger-text mb-3">{error}</p>{/if}
 
 	{#if loaded}
-		<div class="inline-flex rounded-lg bg-surface2 p-1 border border-line-soft mb-4" role="tablist" aria-label="Notifications">
-			{#each TAB_LIST as t (t)}
-				<button
-					type="button"
-					on:click={() => setTab(t)}
-					class="h-9 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 {tab === t ? 'bg-surface text-ink shadow-sm' : 'text-ink-soft hover:text-ink'}"
-					aria-selected={tab === t}
-					role="tab"
-				>
-					{#if t === 'active'}Active{/if}
-					{#if t === 'completed'}Completed{/if}
-					{#if t === 'rules'}Rules{/if}
-					{#if t === 'active' && firingCount > 0}
-						<span class="px-1.5 rounded-full bg-primary text-on-primary text-[10px] leading-4">{firingCount}</span>
-					{/if}
-				</button>
-			{/each}
-		</div>
-
-		{#if tab === 'active'}
-			<section class="bg-surface rounded-xl shadow-sm border border-line-soft p-4 mb-4">
-				<h2 class="text-lg font-display font-semibold mb-1">Needs attention now</h2>
-				{#if allQuiet}
-					<p class="text-sm text-ink-soft" data-testid="all-quiet">Nothing is firing. Every rule you have is satisfied.</p>
-				{:else}
-					<ul class="divide-y divide-line-soft" data-testid="firing-list">
-						{#each firingActivity as r (r.id)}
-							<li class="py-2.5 flex items-center justify-between gap-3">
-								<div class="min-w-0 text-sm">
-									<p class="font-semibold text-ink">{describe(r)}</p>
-									<p class="text-xs text-ink-soft">
-										{#if r.kind === 'inactivity' || r.conditions?.length}
-											{r.targetId ? memberNameFor(r.targetId) : 'Anyone in family'} · {sinceLabel(r)}
-										{:else}
-											Every {r.intervalDays}d · {sinceLabel(r)}
-										{/if}
-									</p>
-								</div>
-								<div class="shrink-0 flex items-center gap-1.5">
-									{#if r.kind === 'interval' && r.conditions.length === 0}
-										<button type="button" on:click={() => markDone(r)} class="h-9 px-3 rounded-md bg-primary text-on-primary text-xs font-semibold">Done</button>
-										<button type="button" on:click={() => openManualForReminder(r)} class="h-9 px-2.5 rounded-md border border-line text-xs text-ink-soft hover:text-ink" aria-label="Details">Details</button>
-									{:else}
-										<button type="button" on:click={() => openLogForReminder(r)} class="h-9 px-3 rounded-md bg-primary text-on-primary text-xs font-semibold">Log {categoryLabel(r.conditions[0]?.category)}</button>
-									{/if}
-								</div>
-							</li>
-						{/each}
-						{#each inventoryAlerts as a (a.ruleId + '-' + a.itemId)}
-							<li class="py-2.5 flex items-center justify-between gap-3">
-								<div class="min-w-0 text-sm">
-									<p class="font-semibold text-ink">{a.itemName}</p>
-									<p class="text-xs text-ink-soft">{a.message}</p>
-								</div>
-								<div class="shrink-0">
-									<a href="/inventory" class="h-9 px-3 rounded-md border border-line text-xs font-semibold text-ink hover:bg-surface2 inline-flex items-center">Restock →</a>
-								</div>
-							</li>
-						{/each}
-						{#each dueMedications as med (med.id)}
-							<li class="py-2.5 flex items-center justify-between gap-3">
-								<div class="min-w-0 text-sm">
-									<p class="font-semibold text-ink">{med.name}{med.dose ? ` · ${med.dose}` : ''}</p>
-									<p class="text-xs text-ink-soft">{med.memberName} · {dueLabel(med)}</p>
-								</div>
-								<div class="shrink-0 flex items-center gap-1.5">
-									<button type="button" on:click={() => takeDose(med)} disabled={takingId === med.id} class="h-9 px-3 rounded-md bg-primary text-on-primary text-xs font-semibold disabled:opacity-50">Taken</button>
-									<button type="button" on:click={() => openDoseDetails(med)} class="h-9 px-2.5 rounded-md border border-line text-xs text-ink-soft hover:text-ink" aria-label="Details">Details</button>
-								</div>
-							</li>
-						{/each}
-					</ul>
-				{/if}
+		{#if allQuiet}
+			<div class="bg-surface rounded-lg border border-line-soft px-3.5 py-2.5 mb-3 text-sm text-ink-soft" data-testid="all-quiet">Nothing is firing right now.</div>
+		{:else}
+			<section class="bg-danger border border-danger-line text-danger-text rounded-lg px-3.5 py-2 mb-3">
+				<ul class="divide-y divide-danger-line/30" data-testid="firing-list">
+					{#each firingActivity as r (r.id)}
+						<li class="py-1.5 flex items-center justify-between gap-2.5">
+							<span class="min-w-0 text-xs sm:text-sm text-danger-text">
+								<span class="font-semibold">{describe(r)}</span>
+								<span class="opacity-85"> · {conciseMeta(r)}</span>
+							</span>
+							{#if r.kind === 'interval' && r.conditions.length === 0}
+								<button type="button" on:click={() => markDone(r)} class="h-9 px-3 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 shrink-0">Done</button>
+							{:else}
+								<button type="button" on:click={() => openLogForReminder(r)} class="h-9 px-3 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 shrink-0">Log {categoryLabel(r.conditions[0]?.category)}</button>
+							{/if}
+						</li>
+					{/each}
+					{#each inventoryAlerts as a (a.ruleId + '-' + a.itemId)}
+						<li class="py-1.5 flex items-center justify-between gap-2.5">
+							<span class="min-w-0 text-xs sm:text-sm text-danger-text">
+								<span class="font-semibold">{a.itemName}</span>
+								<span class="opacity-85"> · {a.message}</span>
+							</span>
+							<a href="/inventory" class="h-9 px-3 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 shrink-0 inline-flex items-center">Restock →</a>
+						</li>
+					{/each}
+					{#each dueMedications as med (med.id)}
+						<li class="py-1.5 flex items-center justify-between gap-2.5">
+							<span class="min-w-0 text-xs sm:text-sm text-danger-text">
+								<span class="font-semibold">{med.name}{med.dose ? ` · ${med.dose}` : ''}</span>
+								<span class="opacity-85"> · {med.memberName} · {dueLabel(med)}</span>
+							</span>
+							<button type="button" on:click={() => takeDose(med)} disabled={takingId === med.id} class="h-9 px-3 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 disabled:opacity-50 shrink-0">Taken</button>
+						</li>
+					{/each}
+				</ul>
 			</section>
-
-			{#if recentCompletions.length > 0}
-				<section class="bg-surface rounded-xl shadow-sm border border-line-soft p-4">
-					<div class="flex items-center justify-between gap-3 mb-1">
-						<h2 class="text-sm font-semibold text-ink">Recently completed</h2>
-						<button type="button" on:click={() => setTab('completed')} class="h-9 px-2.5 text-xs font-semibold text-ink-soft hover:text-ink">View all →</button>
-					</div>
-					<ul class="divide-y divide-line-soft">
-						{#each recentCompletions as it (it.kind + '-' + it.id)}
-							<li class="py-2 flex items-center justify-between gap-3">
-								<span class="min-w-0 text-sm text-ink">
-									{'✓ '}{it.label}{it.dose ? ` · ${it.dose}` : ''}
-									<span class="text-ink-soft"> · {relTime(it.completedAt)}</span>
-									{#if it.completedByName}<span class="text-ink-soft"> · by {it.completedByName}</span>{/if}
-								</span>
-								{#if it.kind === 'reminder'}
-									<button type="button" on:click={() => undoCompletion(it)} class="h-9 px-2.5 shrink-0 text-xs font-semibold text-ink-soft border border-line rounded-md hover:text-ink">Undo</button>
-								{/if}
-							</li>
-						{/each}
-					</ul>
-				</section>
-			{/if}
 		{/if}
 
-		{#if tab === 'completed'}
-			<section class="bg-surface rounded-xl shadow-sm border border-line-soft p-4" data-testid="completed-history">
-				<div class="flex flex-wrap items-center gap-3 mb-3">
-					<select bind:value={kindFilter} on:change={() => loadCompletions(true)} class="h-9 px-3 py-2 border border-line rounded-md bg-surface text-ink text-sm" aria-label="Kind">
-						<option value="all">All completed</option>
-						<option value="reminders">Reminders &amp; chores</option>
-						<option value="medications">Medications</option>
-					</select>
-					{#if members.length > 1}
-						<select value={memberFilter ?? ''} on:change={(e) => { memberFilter = e.currentTarget.value === '' ? null : Number(e.currentTarget.value); void loadCompletions(true); }} class="h-9 px-3 py-2 border border-line rounded-md bg-surface text-ink text-sm" aria-label="Member">
-							<option value="">Whole family</option>
-							{#each members as m}<option value={m.id}>{m.name}</option>{/each}
+		<!-- Slim collapsible Completed history bar -->
+		<section class="bg-surface rounded-lg border border-line-soft mb-3">
+			<button
+				type="button"
+				on:click={toggleHistory}
+				class="w-full h-11 px-3.5 flex items-center justify-between gap-2 text-left"
+				aria-expanded={historyOpen}
+				data-testid="completed-toggle"
+			>
+				<span class="min-w-0 truncate text-sm">
+					<span class="font-display font-semibold text-ink">Completed</span>
+					{#if recentCompletions[0]}
+						<span class="text-xs text-ink-soft ml-1.5">· Latest: {recentCompletions[0].label} ({relTime(recentCompletions[0].completedAt)}{recentCompletions[0].completedByName ? ` by ${recentCompletions[0].completedByName}` : ''})</span>
+					{/if}
+				</span>
+				<span class="shrink-0 text-xs font-semibold text-ink-soft">{completionTotal || recentCompletions.length} {historyOpen ? '▴' : '▾'}</span>
+			</button>
+			{#if historyOpen}
+				<div class="px-3.5 pb-3.5 pt-1 border-t border-line-soft" data-testid="completed-history">
+					<div class="flex flex-wrap items-center gap-3 mb-3">
+						<select bind:value={kindFilter} on:change={() => loadCompletions(true)} class="h-9 px-3 py-2 border border-line rounded-md bg-surface text-ink text-sm" aria-label="Kind">
+							<option value="all">All completed</option>
+							<option value="reminders">Reminders &amp; chores</option>
+							<option value="medications">Medications</option>
 						</select>
-					{/if}
-				</div>
-
-				{#if historyItems.length === 0}
-					<p class="text-sm text-ink-soft">Nothing completed yet.</p>
-				{:else}
-					<ul class="divide-y divide-line-soft">
-						{#each historyItems as it (it.kind + '-' + it.id)}
-							<li class="py-2.5 flex items-start justify-between gap-3">
-								<div class="min-w-0 text-sm">
-									<p class="text-ink font-medium">{it.label}{it.dose ? ` · ${it.dose}` : ''}</p>
-									<p class="text-xs text-ink-soft">
-										{kindContext(it)}
-										<span class="opacity-75"> · {whenLabel(it.completedAt)}</span>
-										{#if it.completedByName} · by {it.completedByName}{/if}
-									</p>
-									{#if it.notes}<p class="text-xs text-ink-soft mt-0.5">{it.notes}</p>{/if}
-								</div>
-								{#if it.kind === 'reminder'}
-									<div class="shrink-0 flex items-center gap-1.5">
-										<button type="button" on:click={() => openManualForCompletion(it)} class="h-9 px-2.5 rounded-md border border-line text-xs text-ink-soft hover:text-ink">Edit</button>
-										<button type="button" on:click={() => undoCompletion(it)} class="h-9 px-2.5 rounded-md border border-line text-xs text-ink-soft hover:text-ink">Undo</button>
-									</div>
-								{/if}
-							</li>
-						{/each}
-					</ul>
-					{#if completionHasMore}
-						<div class="mt-3">
-							<button type="button" on:click={() => { completionOffset += completionLimit; void loadCompletions(); }} class="h-9 px-3 rounded-md border border-line text-xs font-semibold text-ink hover:bg-surface2">Load more</button>
-						</div>
-					{/if}
-				{/if}
-			</section>
-		{/if}
-
-		{#if tab === 'rules'}
-			<section class="space-y-4">
-				<div class="bg-surface rounded-xl shadow-sm border border-line-soft p-4">
-					<h2 class="text-lg font-display font-semibold mb-1">Tracking rules</h2>
-					<p class="text-sm text-ink-soft mb-3">Nudge everyone when something has not been logged for a while, or when a routine is due.</p>
-					<ActivityRules on:changed={refresh} />
-				</div>
-
-				<div class="bg-surface rounded-xl shadow-sm border border-line-soft p-4">
-					<h2 class="text-lg font-display font-semibold mb-1">Inventory rules</h2>
-					<p class="text-sm text-ink-soft mb-3">Nudge the family, or one named caregiver, when stock runs low, a date is outgrowing its size, or an item expires.</p>
-					<InventoryRules on:changed={refresh} />
-					<p class="text-xs text-ink-soft mt-3">
-						Inventory itself, including recounts and resetting a count, lives on the
-						<a href="/inventory" class="underline">inventory page</a>.
-					</p>
-				</div>
-
-				<div class="bg-surface rounded-xl shadow-sm border border-line-soft p-4">
-					<h2 class="text-lg font-display font-semibold mb-1">Email</h2>
-					<p class="text-sm text-ink-soft mb-3">
-						Emails each currently firing inventory alert to the caregivers it is addressed to.
-					</p>
-					<div class="flex flex-wrap items-center gap-3">
-						<button
-							type="button"
-							on:click={sendEmail}
-							disabled={sending}
-							data-testid="send-digest"
-							class="h-9 px-3 rounded-md bg-primary text-on-primary text-sm font-semibold disabled:opacity-50"
-						>{sending ? 'Sending…' : 'Send digest now'}</button>
-						{#if !schedule}
-							<p class="text-sm text-ink-soft">Checking the schedule…</p>
-						{:else if schedule.enabled}
-							<p class="text-sm text-ink-soft">CribTracker checks automatically, so you only hear about an item that changed.</p>
-						{:else}
-							<p class="text-sm text-ink-soft">Automatic digests are turned off on this server.</p>
+						{#if members.length > 1}
+							<select value={memberFilter ?? ''} on:change={(e) => { memberFilter = e.currentTarget.value === '' ? null : Number(e.currentTarget.value); void loadCompletions(true); }} class="h-9 px-3 py-2 border border-line rounded-md bg-surface text-ink text-sm" aria-label="Member">
+								<option value="">Whole family</option>
+								{#each members as m}<option value={m.id}>{m.name}</option>{/each}
+							</select>
 						{/if}
 					</div>
-					<details class="mt-3 text-xs text-ink-soft">
-						<summary class="cursor-pointer hover:text-ink">How digest emails work</summary>
-						<p class="mt-1">Only confirmed addresses are emailed, so someone who never verified will not hear about it. Tracking reminders and medication doses are shown in the app but are not emailed yet. Upcoming appointments have their own weekly email, turned on under <a href="/settings" class="underline">Settings</a>. You only hear about an item when it first matches, so an unchanged item will not keep emailing you.</p>
-					</details>
-					<p class="text-xs text-ink-soft mt-3" data-testid="schedule-note">
-						{#if !schedule}
-							Checking the schedule…
-						{:else if schedule.enabled}
-							CribTracker checks on its own{schedule.running ? ` every ${schedule.intervalMinutes} minute${schedule.intervalMinutes === 1 ? '' : 's'}` : ''}, so you do not need to open the app.
-						{:else}
-							Automatic digests are turned off on this server, so only the button above will send email.
+
+					{#if historyItems.length === 0}
+						<p class="text-sm text-ink-soft">Nothing completed yet.</p>
+					{:else}
+						<ul class="divide-y divide-line-soft">
+							{#each historyItems as it (it.kind + '-' + it.id)}
+								<li class="py-2.5 flex items-start justify-between gap-3">
+									<div class="min-w-0 text-sm">
+										<p class="text-ink font-medium">{it.label}{it.dose ? ` · ${it.dose}` : ''}</p>
+										<p class="text-xs text-ink-soft">
+											{kindContext(it)}
+											<span class="opacity-75"> · {whenLabel(it.completedAt)}</span>
+											{#if it.completedByName} · by {it.completedByName}{/if}
+										</p>
+										{#if it.notes}<p class="text-xs text-ink-soft mt-0.5">{it.notes}</p>{/if}
+									</div>
+									{#if it.kind === 'reminder'}
+										<div class="shrink-0 flex items-center gap-1.5">
+											<button type="button" on:click={() => openManualForCompletion(it)} class="h-9 px-2.5 rounded-md border border-line text-xs text-ink-soft hover:text-ink">Edit</button>
+											<button type="button" on:click={() => undoCompletion(it)} class="h-9 px-2.5 rounded-md border border-line text-xs text-ink-soft hover:text-ink">Undo</button>
+										</div>
+									{/if}
+								</li>
+							{/each}
+						</ul>
+						{#if completionHasMore}
+							<div class="mt-3">
+								<button type="button" on:click={() => { completionOffset += completionLimit; void loadCompletions(); }} class="h-9 px-3 rounded-md border border-line text-xs font-semibold text-ink hover:bg-surface2">Load more</button>
+							</div>
 						{/if}
-					</p>
+					{/if}
 				</div>
+			{/if}
+		</section>
+
+		<!-- Compact rule + email cards -->
+		<div class="space-y-3">
+			<section class="bg-surface rounded-lg border border-line-soft p-3.5">
+				<h2 class="text-base font-display font-semibold text-ink mb-2">Tracking rules</h2>
+				<ActivityRules on:changed={refresh} />
+				<p class="text-xs text-ink-soft mt-2">Nudge everyone when something has not been logged for a while, or when a routine is due.</p>
 			</section>
-		{/if}
+
+			<section class="bg-surface rounded-lg border border-line-soft p-3.5">
+				<h2 class="text-base font-display font-semibold text-ink mb-2">Inventory rules</h2>
+				<InventoryRules on:changed={refresh} />
+				<p class="text-xs text-ink-soft mt-2">Nudge the family, or one named caregiver, when stock runs low, a date is outgrowing its size, or an item expires.</p>
+			</section>
+
+			<section class="bg-surface rounded-lg border border-line-soft p-3.5">
+				<h2 class="text-base font-display font-semibold text-ink mb-1">Email</h2>
+				<p class="text-xs text-ink-soft mb-2">Emails each currently firing inventory alert to the caregivers it is addressed to.</p>
+				<div class="flex flex-wrap items-center gap-3">
+					<button
+						type="button"
+						on:click={sendEmail}
+						disabled={sending}
+						data-testid="send-digest"
+						class="h-9 px-3 rounded-md bg-primary text-on-primary text-sm font-semibold disabled:opacity-50"
+					>{sending ? 'Sending…' : 'Send digest now'}</button>
+					{#if !schedule}
+						<p class="text-xs text-ink-soft">Checking the schedule…</p>
+					{:else if schedule.enabled}
+						<p class="text-xs text-ink-soft">CribTracker checks automatically, so you only hear about an item that changed.</p>
+					{:else}
+						<p class="text-xs text-ink-soft">Automatic digests are turned off on this server.</p>
+					{/if}
+				</div>
+				<details class="mt-2 text-xs text-ink-soft">
+					<summary class="cursor-pointer hover:text-ink">How digest emails work</summary>
+					<p class="mt-1">Only confirmed addresses are emailed, so someone who never verified will not hear about it. Tracking reminders and medication doses are shown in the app but are not emailed yet. Upcoming appointments have their own weekly email, turned on under <a href="/settings" class="underline">Settings</a>. You only hear about an item when it first matches, so an unchanged item will not keep emailing you.</p>
+				</details>
+				<p class="text-xs text-ink-soft mt-2" data-testid="schedule-note">
+					{#if !schedule}
+						Checking the schedule…
+					{:else if schedule.enabled}
+						CribTracker checks on its own{schedule.running ? ` every ${schedule.intervalMinutes} minute${schedule.intervalMinutes === 1 ? '' : 's'}` : ''}, so you do not need to open the app.
+					{:else}
+						Automatic digests are turned off on this server, so only the button above will send email.
+					{/if}
+				</p>
+			</section>
+		</div>
 	{/if}
 </div>
 

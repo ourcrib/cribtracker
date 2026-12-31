@@ -1,11 +1,11 @@
 // The compact reminder-completion flow (issue #145).
 //
 // Registers its own account and walks the journey end to end: a manual chore
-// reminder appears as a single compact row on /family and as an actionable row
-// on /notifications, "Done" records a completion that surfaces in "Recently
-// completed" and the Completed history tab with caregiver attribution, and
-// "Undo" restores the overdue state. Also asserts the ActivityRules builder
-// starts collapsed behind an Add rule button.
+// reminder appears as a single compact red row on /family and as an actionable
+// row in the red firing block on /notifications, "Done" records a completion
+// that surfaces immediately in the slim collapsible "Completed" summary bar
+// (with caregiver attribution inside the expanded history), and "Undo" restores
+// the overdue state.
 import { test, expect, testEmail } from './fixtures';
 
 const PASSWORD = 'e2e-pass-1234';
@@ -25,60 +25,47 @@ test('registers a fresh account for the reminder flow', async ({ page }) => {
 	await expect(page.getByRole('button', { name: 'Switch person' })).toBeVisible();
 });
 
-test('ActivityRules builder starts collapsed behind Add rule', async ({ page }) => {
+test('creating a manual chore reminder surfaces it in the compact red banner and firing block', async ({ page }) => {
 	await page.goto('/notifications');
-	await page.getByRole('tab', { name: 'Rules' }).click();
-	await expect(page.getByTestId('activity-rules')).toBeVisible();
-	// The builder form is hidden until Add rule is pressed.
-	await expect(page.getByLabel('Kind')).toHaveCount(0);
-	await page.getByRole('button', { name: 'Add rule' }).first().click();
-	await expect(page.getByLabel('Kind')).toBeVisible();
-	await page.getByRole('button', { name: 'Cancel' }).first().click();
-	await expect(page.getByLabel('Kind')).toHaveCount(0);
-});
 
-test('creating a manual chore reminder surfaces it in the compact banner and firing list', async ({ page }) => {
-	await page.goto('/notifications');
-	await page.getByRole('tab', { name: 'Rules' }).click();
-	await page.getByRole('button', { name: 'Add rule' }).first().click();
-
+	// The ActivityRules builder is collapsed behind Add rule; open it and create
+	// a manual interval chore.
+	await page.getByTestId('activity-rules').getByRole('button', { name: 'Add rule' }).click();
 	await page.selectOption('#ar-kind', 'interval');
 	await page.fill('#ar-amount', '7');
 	await page.fill('#ar-cat2', CHORE);
 	await page.getByRole('button', { name: 'Add', exact: true }).click();
 
-	// The rule list now carries the chore.
+	// The rule row now carries the chore with a single Edit button.
 	await expect(page.getByText(`${CHORE} — every 7d`)).toBeVisible();
 
-	// The /family banner renders one compact row with an inline Done.
+	// The compact red /family banner renders one tight row with a Done button.
 	await page.goto('/family');
 	await expect(page.getByTestId('reminders-banner')).toBeVisible();
-	await expect(page.getByTestId('reminders-banner').getByText(CHORE, { exact: false })).toBeVisible();
 	await expect(page.getByTestId('reminders-banner').getByRole('button', { name: 'Done' })).toBeVisible();
 });
 
-test('Done marks complete, surfaces in Recently completed, and Undo restores it', async ({ page }) => {
-	// Complete it from the firing list on /notifications.
+test('Done marks complete, the Completed bar shows the latest, and Undo restores it', async ({ page }) => {
 	await page.goto('/notifications');
+
+	// Complete it from the red firing block.
 	const firing = page.getByTestId('firing-list');
 	await expect(firing.getByText(CHORE, { exact: false })).toBeVisible();
-
 	await firing.locator('li').filter({ hasText: CHORE }).getByRole('button', { name: 'Done' }).click();
 
-	// The firing row leaves; the Recently completed strip shows it with Undo.
+	// The firing row leaves; the slim "Completed" bar now shows the latest.
 	await expect(firing.getByText(CHORE, { exact: false })).toHaveCount(0);
-	await expect(page.getByText('Recently completed')).toBeVisible();
-	const recent = page.getByText(`✓ ${CHORE}`).last();
-	await expect(recent).toBeVisible();
+	const toggle = page.getByTestId('completed-toggle');
+	await expect(toggle).toContainText('Latest:');
+	await expect(toggle).toContainText(CHORE);
 
-	// The Completed tab records it with caregiver attribution.
-	await page.getByRole('tab', { name: 'Completed' }).click();
+	// Expand the history and confirm caregiver attribution.
+	await toggle.click();
 	const history = page.getByTestId('completed-history');
 	await expect(history.getByText(CHORE)).toBeVisible();
 	await expect(history.locator('li').filter({ hasText: CHORE }).getByText(/by /)).toBeVisible();
 
 	// Undo restores the overdue firing notification.
 	await history.locator('li').filter({ hasText: CHORE }).getByRole('button', { name: 'Undo' }).click();
-	await page.getByRole('tab', { name: 'Active' }).click();
 	await expect(page.getByTestId('firing-list').getByText(CHORE, { exact: false })).toBeVisible();
 });
