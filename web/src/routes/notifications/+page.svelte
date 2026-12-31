@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto, afterNavigate } from '$app/navigation';
-	import { page } from '$app/stores';
 	import { inventoryAPI } from '$lib/api/inventory';
 	import { notificationsAPI, remindersAPI } from '$lib/api/notifications';
 	import { medicationAPI } from '$lib/api/records';
@@ -28,15 +27,18 @@
 	let sending = false;
 	let schedule: NotifySchedule | null = null;
 
-	// Completion history (Completed segment + Recently completed strip).
-	let completions: CompletionItem[] = [];
+	// The Active segment's "Recently completed" strip (unfiltered, top 5).
+	let recentCompletions: CompletionItem[] = [];
+
+	// The Completed segment's filtered, paginated history.
+	let historyItems: CompletionItem[] = [];
 	let completionTotal = 0;
 	let completionLimit = 25;
 	let completionOffset = 0;
 	let completionHasMore = false;
 	let kindFilter: 'all' | 'reminders' | 'medications' = 'all';
 	let memberFilter: number | null = null;
-	let members: { id: number; name: string }[] = [];
+	let members: { id: number; name: string; trackable: boolean }[] = [];
 	let familyId: string | null = null;
 
 	// Which segment is showing; mirrors `?tab=` so deep links land on a segment.
@@ -71,7 +73,7 @@
 
 	function categoryLabel(id: string | null | undefined): string {
 		if (id === 'breast_or_pump') return 'feed';
-		return CATEGORIES.find((c) => c.id === id)?.label ?? id ?? 'activity';
+		return (CATEGORIES.find((c) => c.id === id)?.label ?? id ?? 'activity').toLowerCase();
 	}
 
 	async function load() {
@@ -81,13 +83,13 @@
 				remindersAPI.list(),
 				notificationsAPI.status(),
 				medicationAPI.due(),
-				remindersAPI.completions({ limit: 5, includeMedications: true }),
+				remindersAPI.completions({ limit: 5, kind: 'all' }),
 			]);
 			inventoryAlerts = alerts.data.alerts ?? [];
 			activity = rem.data.reminders ?? [];
 			dueMedications = meds.data.medications ?? [];
 			schedule = status.data;
-			completions = comps.data.items ?? [];
+			recentCompletions = comps.data.items ?? [];
 			await refreshNotificationCount();
 		} catch (e: any) {
 			if (e?.response?.status === 401) { await goto('/login'); return; }
@@ -102,20 +104,16 @@
 	}
 
 	async function loadCompletions(reset = false) {
-		if (reset) { completionOffset = 0; completions = []; }
+		if (reset) { completionOffset = 0; historyItems = []; }
 		try {
 			const res = await remindersAPI.completions({
 				limit: completionLimit,
 				offset: completionOffset,
 				memberId: memberFilter ?? undefined,
-				includeMedications: kindFilter !== 'reminders',
+				kind: kindFilter,
 			});
-			const fresh = (res.data.items ?? []).filter((it) => {
-				if (kindFilter === 'reminders') return it.kind === 'reminder';
-				if (kindFilter === 'medications') return it.kind === 'medication';
-				return true;
-			});
-			completions = reset ? fresh : [...completions, ...fresh];
+			const fresh = res.data.items ?? [];
+			historyItems = reset ? fresh : [...historyItems, ...fresh];
 			completionTotal = Number(res.data.total ?? 0);
 			completionHasMore = Boolean(res.data.hasMore);
 		} catch (e: any) {
@@ -127,13 +125,32 @@
 		try {
 			const famRes = await familiesAPI.list();
 			const families = famRes.data.families ?? [];
-			const active = families[0];
+			const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('cribtracker.defaultFamily') : null;
+			const active = families.find((f: any) => f.familyId === saved) ?? families[0];
 			if (active) {
 				familyId = active.familyId;
 				const m = await familiesAPI.members(active.familyId);
-				members = (m.data.members ?? []).map((x: any) => ({ id: Number(x.id), name: x.name }));
+				members = (m.data.members ?? []).map((x: any) => ({
+					id: Number(x.id),
+					name: x.name,
+					trackable: Boolean(x.trackable),
+				}));
 			}
 		} catch { members = []; }
+	}
+
+	/** The member a family-wide condition rule should log against: the starred
+	 * member, falling back to the first trackable one, so LogDrawer never opens
+	 * to the "Choose a family member first." dead end. */
+	function defaultLogMemberId(): number | null {
+		let starred: number | null = null;
+		try {
+			const raw = localStorage.getItem(`cribtracker.starred.${familyId ?? 'none'}`);
+			starred = raw ? Number(raw) : null;
+		} catch { starred = null; }
+		const pick = (id: number | null) => members.find((m) => m.id === id) ?? null;
+		const chosen = pick(starred) ?? members.find((m) => m.trackable) ?? members[0];
+		return chosen ? chosen.id : null;
 	}
 
 	function setTab(next: Tab) {
@@ -167,7 +184,7 @@
 	}
 
 	function openManualForCompletion(item: CompletionItem) {
-		if (item.kind !== 'reminder' || !item.reminderId) return;
+		if (item.kind !== 'reminder') return;
 		manualTitle = `Complete: ${item.label}`;
 		manualCompletedAt = toLocalInput(item.completedAt);
 		manualNotes = item.notes ?? '';
@@ -178,7 +195,7 @@
 	function openLogForReminder(r: Reminder) {
 		const cond = r.conditions[0]?.category;
 		logKind = logCategoryFor(cond);
-		logMemberId = r.targetId ?? null;
+		logMemberId = r.targetId ?? defaultLogMemberId();
 		logOpen = true;
 	}
 
@@ -327,12 +344,12 @@
 		void load();
 		void loadMembers();
 		// Deep-link segments: ?tab=completed / ?tab=rules.
-		const initial = $page.url.searchParams.get('tab');
+		const initial = new URL(window.location.href).searchParams.get('tab');
 		if (initial === 'completed' || initial === 'rules') setTab(initial);
 	});
 
-	afterNavigate(() => {
-		const t = $page.url.searchParams.get('tab');
+	afterNavigate(({ to }) => {
+		const t = to?.url.searchParams.get('tab');
 		if (t === 'completed' || t === 'rules') setTab(t);
 	});
 </script>
@@ -425,14 +442,14 @@
 				{/if}
 			</section>
 
-			{#if completions.length > 0}
+			{#if recentCompletions.length > 0}
 				<section class="bg-surface rounded-xl shadow-sm border border-line-soft p-4">
 					<div class="flex items-center justify-between gap-3 mb-1">
 						<h2 class="text-sm font-semibold text-ink">Recently completed</h2>
 						<button type="button" on:click={() => setTab('completed')} class="h-9 px-2.5 text-xs font-semibold text-ink-soft hover:text-ink">View all →</button>
 					</div>
 					<ul class="divide-y divide-line-soft">
-						{#each completions as it (it.kind + '-' + it.id)}
+						{#each recentCompletions as it (it.kind + '-' + it.id)}
 							<li class="py-2 flex items-center justify-between gap-3">
 								<span class="min-w-0 text-sm text-ink">
 									{'✓ '}{it.label}{it.dose ? ` · ${it.dose}` : ''}
@@ -465,11 +482,11 @@
 					{/if}
 				</div>
 
-				{#if completions.length === 0}
+				{#if historyItems.length === 0}
 					<p class="text-sm text-ink-soft">Nothing completed yet.</p>
 				{:else}
 					<ul class="divide-y divide-line-soft">
-						{#each completions as it (it.kind + '-' + it.id)}
+						{#each historyItems as it (it.kind + '-' + it.id)}
 							<li class="py-2.5 flex items-start justify-between gap-3">
 								<div class="min-w-0 text-sm">
 									<p class="text-ink font-medium">{it.label}{it.dose ? ` · ${it.dose}` : ''}</p>

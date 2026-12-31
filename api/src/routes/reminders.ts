@@ -387,80 +387,87 @@ reminderRoutes.get('/completions', async (c) => {
 	const offset = Math.max(Number(c.req.query('offset') ?? '0') || 0, 0);
 	const reminderId = c.req.query('reminderId') ? Number(c.req.query('reminderId')) : null;
 	const memberId = c.req.query('memberId') ? Number(c.req.query('memberId')) : null;
-	const includeMedications = c.req.query('includeMedications') === '1';
+	// `kind` narrows the unified stream: 'reminders' drops medication doses,
+	// 'medications' drops reminder completions, anything else (or absent) is all.
+	// The legacy `includeMedications=0` still drops doses when `kind` is not given.
+	const kind = c.req.query('kind');
+	const includeMedicationsLegacy = c.req.query('includeMedications');
+	const includeReminders = kind !== 'medications';
+	const includeMedications = kind === 'medications'
+		? true
+		: kind === 'reminders' ? false
+		: (includeMedicationsLegacy === undefined || includeMedicationsLegacy === '' || includeMedicationsLegacy === '1');
 
-	const where: string[] = ['c.family_id = ?'];
-	const args: unknown[] = [familyId];
-	if (reminderId) { where.push('c.reminder_id = ?'); args.push(reminderId); }
-	if (memberId) { where.push('c.target_id = ?'); args.push(memberId); }
-	const whereSql = `WHERE ${where.join(' AND ')}`;
+	const buildItems = async (): Promise<{ items: any[]; total: number }> => {
+		const items: any[] = [];
 
-	const rows = (await db.execute({
-		sql: `SELECT c.* FROM reminder_completions c ${whereSql}
-		      ORDER BY c.completed_at DESC, c.id DESC LIMIT ? OFFSET ?`,
-		args: [...args, limit, offset],
-	})).rows as any[];
-	const totalRow = (await db.execute({
-		sql: `SELECT COUNT(*) AS n FROM reminder_completions c ${whereSql}`,
-		args,
-	})).rows[0] as { n?: number };
-	const total = Number(totalRow?.n ?? 0);
-
-	const completions = [];
-	for (const row of rows) completions.push(await shapeCompletion(db, row));
-
-	// Medication doses, when asked, merge into the same reverse-chronological
-	// stream so "Notifications → Completed" shows one history, not two.
-	const items: any[] = [...completions.map((co) => ({ kind: 'reminder', ...co }))];
-	if (includeMedications) {
-		const doseRows = (await db.execute({
-			sql: `SELECT e.id, e.subject_id, e.occurred_at, e.title, e.notes, e.data, e.created_by
-			      FROM events e
-			      JOIN subjects s ON e.subject_id = s.id
-			      JOIN family_members fm ON fm.household_id = s.household_id
-			           AND COALESCE(fm.legacy_subject_id, fm.id) = e.subject_id
-			      WHERE s.household_id = ?
-			        AND e.category = 'medication'
-			        AND json_extract(e.data, '$.type') = 'dose'
-			      ORDER BY e.occurred_at DESC, e.id DESC
-			      LIMIT 100`,
-			args: [familyId],
-		})).rows as any[];
-		for (const d of doseRows) {
-			const data = typeof d.data === 'string' && d.data ? JSON.parse(d.data) : {};
-			const memberName = (await db.execute({
-				sql: `SELECT fm.name FROM family_members fm
-				      JOIN subjects s ON s.household_id = fm.household_id
-				          AND COALESCE(fm.legacy_subject_id, fm.id) = s.id
-				      WHERE s.id = ? LIMIT 1`,
-				args: [Number(d.subject_id)],
-			})).rows[0] as { name?: string } | undefined;
-			let completedByName: string | null = null;
-			if (d.created_by) {
-				const u = (await db.execute({
-					sql: 'SELECT first_name FROM users WHERE id = ? LIMIT 1',
-					args: [String(d.created_by)],
-				})).rows[0] as { first_name?: string } | undefined;
-				completedByName = u?.first_name ?? null;
+		if (includeReminders) {
+			const where: string[] = ['c.family_id = ?'];
+			const args: unknown[] = [familyId];
+			if (reminderId) { where.push('c.reminder_id = ?'); args.push(reminderId); }
+			if (memberId) { where.push('c.target_id = ?'); args.push(memberId); }
+			const whereSql = `WHERE ${where.join(' AND ')}`;
+			const rows = (await db.execute({
+				sql: `SELECT c.* FROM reminder_completions c ${whereSql}
+				      ORDER BY c.completed_at DESC, c.id DESC`,
+				args,
+			})).rows as any[];
+			for (const row of rows) {
+				items.push({ kind: 'reminder', ...(await shapeCompletion(db, row)) });
 			}
-			items.push({
-				kind: 'medication',
-				id: Number(d.id),
-				medicationId: data.medicationId != null ? Number(data.medicationId) : null,
-				label: String(d.title ?? 'Medication'),
-				dose: data.dose ?? null,
-				completedAt: String(d.occurred_at),
-				notes: d.notes ?? null,
-				completedBy: d.created_by ?? null,
-				completedByName,
-				memberName: memberName?.name ?? null,
-			});
 		}
-		items.sort((a, b) => String(b.completedAt).localeCompare(String(a.completedAt)));
-		items.length = Math.min(items.length, limit);
-	}
 
-	return c.json({ completions, items, total, hasMore: offset + rows.length < total });
+		if (includeMedications) {
+			const doseWhere: string[] = ['s.household_id = ?', "e.category = 'medication'", "json_extract(e.data, '$.type') = 'dose'"];
+			const doseArgs: unknown[] = [familyId];
+			if (memberId) { doseWhere.push('fm.id = ?'); doseArgs.push(memberId); }
+			const doseRows = (await db.execute({
+				sql: `SELECT e.id, e.subject_id, e.occurred_at, e.title, e.notes, e.data, e.created_by, fm.name AS member_name
+				      FROM events e
+				      JOIN subjects s ON e.subject_id = s.id
+				      JOIN family_members fm ON fm.household_id = s.household_id
+				           AND COALESCE(fm.legacy_subject_id, fm.id) = e.subject_id
+				      WHERE ${doseWhere.join(' AND ')}
+				      ORDER BY e.occurred_at DESC, e.id DESC`,
+				args: doseArgs,
+			})).rows as any[];
+			for (const d of doseRows) {
+				const data = typeof d.data === 'string' && d.data ? JSON.parse(d.data) : {};
+				let completedByName: string | null = null;
+				if (d.created_by) {
+					const u = (await db.execute({
+						sql: 'SELECT first_name FROM users WHERE id = ? LIMIT 1',
+						args: [String(d.created_by)],
+					})).rows[0] as { first_name?: string } | undefined;
+					completedByName = u?.first_name ?? null;
+				}
+				items.push({
+					kind: 'medication',
+					id: Number(d.id),
+					medicationId: data.medicationId != null ? Number(data.medicationId) : null,
+					label: String(d.title ?? 'Medication'),
+					dose: data.dose ?? null,
+					completedAt: String(d.occurred_at),
+					notes: d.notes ?? null,
+					completedBy: d.created_by ?? null,
+					completedByName,
+					memberName: d.member_name ?? null,
+				});
+			}
+		}
+
+		// One reverse-chronological stream, whichever combination of kinds.
+		items.sort((a, b) => String(b.completedAt).localeCompare(String(a.completedAt)));
+		return { items, total: items.length };
+	};
+
+	const { items: allItems, total } = await buildItems();
+	const completions = allItems.filter((it) => it.kind === 'reminder');
+	// Slice only after the unified sort so `offset`/`limit` page the merged list,
+	// and `hasMore`/`total` describe that same merged list honestly.
+	const items = allItems.slice(offset, offset + limit);
+
+	return c.json({ completions, items, total, hasMore: offset + limit < total });
 });
 
 // PUT /completions/:completionId — edit a completion's time/notes.

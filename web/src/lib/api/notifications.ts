@@ -26,7 +26,7 @@ export const remindersAPI = {
     api.put(`/reminders/${id}`, data),
   done: (id: number, body?: { completedAt?: string; notes?: string }) =>
     api.post(`/reminders/${id}/done`, body ?? {}),
-  completions: (params?: { limit?: number; offset?: number; reminderId?: number; memberId?: number; includeMedications?: boolean }) =>
+  completions: (params?: { limit?: number; offset?: number; reminderId?: number; memberId?: number; includeMedications?: boolean; kind?: 'all' | 'reminders' | 'medications' }) =>
     api.get<{ completions: ReminderCompletion[]; items: CompletionItem[]; total: number; hasMore: boolean }>('/reminders/completions', { params }),
   updateCompletion: (id: number, data: { completedAt?: string; notes?: string | null }) =>
     api.put(`/reminders/completions/${id}`, data),

@@ -168,15 +168,11 @@
 </script>
 
 <div>
-	<div class="flex items-center justify-between mb-1">
-		<h4 class="font-display font-semibold text-sm">Inventory alerts</h4>
+	<div class="flex items-center justify-between mb-3">
 		<button type="button" on:click={showForm ? cancel : openAdd} class="h-9 px-3 rounded-md {showForm ? 'bg-surface2 text-ink-soft' : 'bg-primary text-on-primary'} text-xs font-semibold border border-line-soft">
 			{showForm ? 'Cancel' : 'Add rule'}
 		</button>
 	</div>
-	<p class="text-sm text-ink-soft mb-3">
-		When to be told about stock. Every caregiver sees these rules and every one of them fires for everyone.
-	</p>
 
 	{#if error}<p class="text-danger-text text-sm mb-2">{error}</p>{/if}
 	{#if notice}<p class="text-sm text-ink-soft mb-2" role="status">{notice}</p>{/if}

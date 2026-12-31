@@ -181,9 +181,27 @@ describe('unified history includes medication doses', () => {
 		expect(med.status).toBe(201);
 		await call('POST', token, `/api/v1/medications/${med.body.medication.id}/doses`, {});
 
-		const list = await call('GET', token, '/api/v1/reminders/completions?includeMedications=1');
+		const list = await call('GET', token, '/api/v1/reminders/completions?kind=all');
 		expect(list.status).toBe(200);
 		expect(list.body.items.some((i: any) => i.kind === 'medication' && i.label === 'Atenolol')).toBe(true);
+	});
+
+	it('filters by member when asked, on both reminders and doses', async () => {
+		const a = await addMember('Filter A');
+		const b = await addMember('Filter B');
+		// A dose for member B.
+		const med = await call('POST', token, '/api/v1/medications', {
+			memberId: b, name: 'B Med', dose: '1 mg', frequency: 'once_daily',
+		});
+		await call('POST', token, `/api/v1/medications/${med.body.medication.id}/doses`, {});
+
+		const forA = await call('GET', token, `/api/v1/reminders/completions?kind=all&memberId=${a}`);
+		expect(forA.status).toBe(200);
+		expect(forA.body.items.some((i: any) => i.kind === 'medication' && i.label === 'B Med')).toBe(false);
+
+		const forB = await call('GET', token, `/api/v1/reminders/completions?kind=medications&memberId=${b}`);
+		expect(forB.status).toBe(200);
+		expect(forB.body.items.some((i: any) => i.kind === 'medication' && i.label === 'B Med')).toBe(true);
 	});
 });
 

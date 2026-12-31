@@ -418,7 +418,7 @@
 
 	function categoryLabel(id: string | null | undefined): string {
 		if (id === 'breast_or_pump') return 'feed';
-		return id ?? 'activity';
+		return (CATEGORIES.find((c) => c.id === id)?.label ?? id ?? 'activity').toLowerCase();
 	}
 
 	function reminderTitle(o: any): string {
