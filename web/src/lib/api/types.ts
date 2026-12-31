@@ -425,6 +425,39 @@ export interface Reminder {
 	since: string | null;
 	createdBy: string | null;
 	createdByName: string | null;
+	/** Who last completed this rule, from the completion ledger. */
+	lastCompletedByName: string | null;
+}
+
+/** One manual reminder completion (the ledger behind "mark done", issue #145). */
+export interface ReminderCompletion {
+	id: number;
+	reminderId: number | null;
+	targetType: 'member' | 'home' | null;
+	targetId: number | null;
+	label: string;
+	completedAt: string;
+	notes: string | null;
+	eventId: number | null;
+	completedBy: string | null;
+	completedByName: string | null;
+	memberName: string | null;
+}
+
+/** A unified completion-history item: a reminder completion or a medication dose. */
+export interface CompletionItem {
+	kind: 'reminder' | 'medication';
+	id: number;
+	label: string;
+	dose?: string | null;
+	completedAt: string;
+	notes: string | null;
+	completedBy: string | null;
+	completedByName: string | null;
+	memberName: string | null;
+	reminderId?: number | null;
+	medicationId?: number | null;
+	eventId?: number | null;
 }
 
 export interface DiaperBand {

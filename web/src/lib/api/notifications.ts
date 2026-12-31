@@ -6,6 +6,8 @@ import type {
 	NotifySummary,
 	Reminder,
 	ReminderCatalogCategory,
+	ReminderCompletion,
+	CompletionItem,
 	ReminderCondition,
 	ReminderMatch,
 } from './types';
@@ -22,6 +24,12 @@ export const remindersAPI = {
     api.post('/reminders', data),
   update: (id: number, data: Partial<{ kind: 'inactivity' | 'interval'; category?: string; conditions?: ReminderCondition[]; match?: ReminderMatch; targetType?: 'member' | 'home'; targetId?: number; label?: string; hours?: number; intervalDays?: number; enabled?: boolean }>) =>
     api.put(`/reminders/${id}`, data),
-  done: (id: number) => api.post(`/reminders/${id}/done`),
+  done: (id: number, body?: { completedAt?: string; notes?: string }) =>
+    api.post(`/reminders/${id}/done`, body ?? {}),
+  completions: (params?: { limit?: number; offset?: number; reminderId?: number; memberId?: number; includeMedications?: boolean }) =>
+    api.get<{ completions: ReminderCompletion[]; items: CompletionItem[]; total: number; hasMore: boolean }>('/reminders/completions', { params }),
+  updateCompletion: (id: number, data: { completedAt?: string; notes?: string | null }) =>
+    api.put(`/reminders/completions/${id}`, data),
+  deleteCompletion: (id: number) => api.delete(`/reminders/completions/${id}`),
   remove: (id: number) => api.delete(`/reminders/${id}`),
 };

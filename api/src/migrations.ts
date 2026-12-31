@@ -1837,6 +1837,66 @@ ALTER TABLE inventory_adjustments ADD COLUMN source TEXT DEFAULT 'manual';
       `);
     },
   },
+  {
+    // The completion ledger for manual reminders (issue #145). A manual interval
+    // rule ("sterilize bottles") is completed by hand, and until now that "mark
+    // done" only overwrote a single `reminders.last_at` timestamp: who completed
+    // it, when, and any note were all lost, and an accidental tap could not be
+    // undone. Every completion is now a row here, snapshotted at completion time
+    // (label, target) so deleting the rule it answered never erases the history.
+    //
+    // `reminder_id` is nullable with ON DELETE SET NULL for the same reason
+    // medications keep their doses after the plan is deleted: past history is a
+    // fact, not a child of the rule.
+    //
+    // `event_id` links a completion to the `events` row its member dual-write
+    // created (see reminders route), so a member-targeted completion shows up in
+    // that member's ActivityHistory and an undo removes the both of them.
+    //
+    // The backfill is guarded by NOT EXISTS so re-running (or a database that
+    // somehow already carried the table) never duplicates a row: one completion
+    // per existing manual interval rule with a `last_at`.
+    version: 58,
+    name: 'reminder-completions',
+    run: (raw) => {
+      raw.exec(`
+        CREATE TABLE IF NOT EXISTS reminder_completions (
+          id            INTEGER PRIMARY KEY AUTOINCREMENT,
+          family_id     INTEGER NOT NULL DEFAULT 1,
+          reminder_id   INTEGER REFERENCES reminders(id) ON DELETE SET NULL,
+          target_type   TEXT,
+          target_id     INTEGER,
+          label         TEXT NOT NULL,
+          completed_at  TEXT NOT NULL,
+          notes         TEXT,
+          event_id      INTEGER REFERENCES events(id) ON DELETE SET NULL,
+          completed_by  TEXT,
+          created_at    TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_reminder_completions_family_time
+          ON reminder_completions(family_id, completed_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_reminder_completions_reminder_time
+          ON reminder_completions(reminder_id, completed_at DESC);
+      `);
+      // One initial completion per existing manual interval rule that already has
+      // a last_at. Manual means no conditions: a condition-backed rule completes
+      // itself from a logged event, not from a tap, so it has no "done" history.
+      raw.exec(`
+        INSERT INTO reminder_completions
+          (family_id, reminder_id, target_type, target_id, label, completed_at, completed_by, created_at)
+        SELECT r.family_id, r.id, r.target_type, r.target_id,
+               COALESCE(NULLIF(TRIM(r.label), ''), NULLIF(TRIM(r.category), ''), 'Reminder'),
+               r.last_at, r.created_by, r.created_at
+        FROM reminders r
+        WHERE r.last_at IS NOT NULL
+          AND (r.conditions IS NULL OR r.conditions = '[]')
+          AND NOT EXISTS (
+            SELECT 1 FROM reminder_completions c
+            WHERE c.reminder_id = r.id AND c.completed_at = r.last_at
+          );
+      `);
+    },
+  },
 ];
 
 /**

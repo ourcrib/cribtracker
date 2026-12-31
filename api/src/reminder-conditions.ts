@@ -198,8 +198,25 @@ export async function evaluateReminder(
 	}
 
 	// A manual rule with nothing to watch is completed by hand ("mark done").
+	// The completion ledger is the source of truth for when that last happened:
+	// `last_at` is kept in sync with it, but reading MAX(completed_at) here means
+	// an undone or backdated completion restores the overdue state truthfully
+	// even if a writer forgot to sync the cached column.
 	const days = Number(r.interval_days ?? 0);
-	const lastTs = r.last_at ? new Date(String(r.last_at)).getTime() : null;
+	let lastTs: number | null = null;
+	try {
+		const comp = await db.execute({
+			sql: 'SELECT MAX(completed_at) AS mx FROM reminder_completions WHERE reminder_id = ?',
+			args: [Number(r.id)],
+		});
+		const mx = (comp.rows[0] as { mx?: string | null } | undefined)?.mx;
+		lastTs = mx ? new Date(String(mx)).getTime() : null;
+	} catch {
+		// A database that predates the ledger (or a reader run before migration 58
+		// applied) still has the cached column; fall back to it rather than firing
+		// forever or crashing.
+		lastTs = r.last_at ? new Date(String(r.last_at)).getTime() : null;
+	}
 	if (!lastTs) return { overdue: true, since: null };
 	return { overdue: now - lastTs > days * 24 * 3600 * 1000, since: lastTs };
 }
