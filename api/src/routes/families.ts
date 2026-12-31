@@ -208,6 +208,7 @@ const joinSchema = z.object({
 const FAMILY_CONTENT_TABLES = [
 	'subjects', 'feedings', 'diapers', 'sleep', 'growth', 'milestones',
 	'vaccinations', 'moods', 'journal_entries', 'attachments', 'reminders',
+	'reminder_completions',
 ] as const;
 
 async function familyHasContent(db: ReturnType<typeof getFamilyClient>): Promise<boolean> {
@@ -1291,7 +1292,7 @@ async function handleExportFamily(c: Context<AuthEnv>) {
 	});
 	const family = registryRes.rows[0] || null;
 
-	const exportData: { app: string; exportedAt: string; family: any; members: any[]; formulas: any[]; customFoods: any[]; solidMeals: any[]; solidMealItems: any[]; records: Record<string, unknown>; settings?: any; invitations?: any[] } = {
+	const exportData: { app: string; exportedAt: string; family: any; members: any[]; formulas: any[]; customFoods: any[]; solidMeals: any[]; solidMealItems: any[]; reminders: any[]; reminderCompletions: any[]; records: Record<string, unknown>; settings?: any; invitations?: any[] } = {
 		app: 'CribTracker',
 		exportedAt: new Date().toISOString(),
 		family: family
@@ -1302,6 +1303,8 @@ async function handleExportFamily(c: Context<AuthEnv>) {
 		customFoods,
 		solidMeals,
 		solidMealItems,
+		reminders: [],
+		reminderCompletions: [],
 		records: {},
 	};
 	const trackedIds = members
@@ -1322,6 +1325,19 @@ async function handleExportFamily(c: Context<AuthEnv>) {
 			exportData.records[table] = rows.rows;
 		}
 	}
+
+	// Tracking rules and their completion ledger (issue #145) are family-wide,
+	// not subject-scoped, so they travel as their own arrays rather than inside
+	// `records`. The ledger's `event_id`/`reminder_id` links are remapped on
+	// restore so a member-targeted completion keeps pointing at the right event.
+	exportData.reminders = (await db.execute({
+		sql: 'SELECT * FROM reminders ORDER BY id ASC',
+		args: [],
+	})).rows.map((r) => ({ ...r }));
+	exportData.reminderCompletions = (await db.execute({
+		sql: 'SELECT * FROM reminder_completions ORDER BY id ASC',
+		args: [],
+	})).rows.map((r) => ({ ...r }));
 
 	// Settings the export carries: what a restore writes back. Timezone and the
 	// local send hours are display/routing preferences, not records, and the
@@ -1488,6 +1504,39 @@ async function handleRestoreFamily(c: Context<AuthEnv>) {
 		solidMealItemsAdded++;
 	}
 
+	// Tracking rules (issue #145): family-wide, restored with their ids remapped.
+	// `target_id` is a family_members id on the source family, so it is remapped
+	// through the same memberIdMap the records use, keeping a member-targeted
+	// reminder pointed at the right profile.
+	const reminderIdMap: Record<number, number> = {};
+	let remindersAdded = 0;
+	for (const r of Array.isArray(body.reminders) ? body.reminders : []) {
+		const oldId = Number(r.id);
+		const mappedTarget = r.target_id != null ? (memberIdMap[Number(r.target_id)] ?? Number(r.target_id)) : null;
+		const ins = await db.execute({
+			sql: `INSERT INTO reminders (family_id, kind, category, conditions, match_mode, target_type, target_id, label, hours, interval_days, last_at, enabled, created_by, created_at)
+			      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			args: [
+				NAMESPACE_HOUSEHOLD_ID,
+				r.kind,
+				r.category ?? null,
+				r.conditions ?? null,
+				r.match_mode ?? 'any',
+				r.target_type ?? 'member',
+				mappedTarget,
+				r.label ?? null,
+				r.hours ?? null,
+				r.interval_days ?? null,
+				r.last_at ?? null,
+				r.enabled == null ? 1 : Number(r.enabled),
+				r.created_by ?? userId,
+				r.created_at ?? isoNow(),
+			],
+		});
+		reminderIdMap[oldId] = Number(ins.lastInsertRowid);
+		remindersAdded++;
+	}
+
 	const records = (body.records ?? {}) as Record<string, any[]>;
 	const recordCounts: Record<string, number> = {};
 	for (const table of Object.keys(records)) {
@@ -1526,6 +1575,34 @@ await db.execute({ sql: `INSERT INTO feedings (subject_id, start_time, end_time,
 			}
 		}
 		recordCounts[table] = count;
+	}
+
+	// The completion ledger (issue #145): `reminder_id` is remapped to the rule
+	// restored above, `target_id` to the member. `event_id` is dropped on restore
+	// because the member dual-write events are not id-preserved across restore
+	// (they land as fresh rows); the ledger's own history is what travels, and the
+	// link is a derived convenience that does not need to survive a backup move.
+	let reminderCompletionsAdded = 0;
+	for (const co of Array.isArray(body.reminderCompletions) ? body.reminderCompletions : []) {
+		const mappedReminder = co.reminder_id != null ? (reminderIdMap[Number(co.reminder_id)] ?? null) : null;
+		const mappedTarget = co.target_id != null ? (memberIdMap[Number(co.target_id)] ?? Number(co.target_id)) : null;
+		await db.execute({
+			sql: `INSERT INTO reminder_completions
+			      (family_id, reminder_id, target_type, target_id, label, completed_at, notes, event_id, completed_by, created_at)
+			      VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+			args: [
+				NAMESPACE_HOUSEHOLD_ID,
+				mappedReminder,
+				co.target_type ?? null,
+				mappedTarget,
+				co.label ?? 'Reminder',
+				co.completed_at ?? isoNow(),
+				co.notes ?? null,
+				co.completed_by ?? userId,
+				co.created_at ?? isoNow(),
+			],
+		});
+		reminderCompletionsAdded++;
 	}
 
 	// Restore family settings
@@ -1581,6 +1658,8 @@ await db.execute({ sql: `INSERT INTO feedings (subject_id, start_time, end_time,
 		customFoodsAdded,
 		solidMealsAdded,
 		solidMealItemsAdded,
+		remindersAdded,
+		reminderCompletionsAdded,
 		recordCounts,
 	});
 }

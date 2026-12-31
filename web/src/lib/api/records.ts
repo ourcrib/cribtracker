@@ -186,6 +186,6 @@ export const medicationAPI = {
   update: (id: number, data: Partial<{ name: string; dose: string | null; frequency: string; startDate: string; endDate: string | null; notes: string | null; active: boolean }>) =>
     api.put<{ medication: Medication }>(`/medications/${id}`, data),
   delete: (id: number) => api.delete(`/medications/${id}`),
-  dose: (id: number, occurredAt?: string) =>
-    api.post<{ medication: Medication; event: unknown }>(`/medications/${id}/doses`, occurredAt ? { occurredAt } : {}),
+  dose: (id: number, occurredAt?: string, notes?: string) =>
+    api.post<{ medication: Medication; event: unknown }>(`/medications/${id}/doses`, occurredAt || notes ? { ...(occurredAt ? { occurredAt } : {}), ...(notes ? { notes } : {}) } : {}),
 };

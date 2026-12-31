@@ -12,7 +12,9 @@
 	import FeedbackToasts from '$lib/components/FeedbackToasts.svelte';
 	import EditMemberModal from '$lib/components/EditMemberModal.svelte';
 	import { startOutboxSync } from '$lib/logging/outbox';
+	import { apiError } from '$lib/logging/recent';
 	import { loadReminders, overdueReminders } from '$lib/stores/reminders';
+	import { remindersAPI } from '$lib/api/notifications';
 	import MemberActivity from '$lib/components/logging/MemberActivity.svelte';
 	import MemberSwitcher from '$lib/components/logging/MemberSwitcher.svelte';
 	import MemberAttachmentBrowser from '$lib/components/MemberAttachmentBrowser.svelte';
@@ -25,8 +27,7 @@
 	import type { CheckinResponse } from '$lib/api/types';
 	import { isSnoozed, shouldAutoOpen, snooze } from '$lib/inventory/checkin';
 	import { anyRunningTimer, fetchCheckinAfterOutbox } from '$lib/inventory/checkinLifecycle';
-	import { reminderNoun, reminderPhrase } from '$lib/shared';
-	import { zonedOptions } from '$lib/logging/format';
+	import { reminderNoun, reminderPhrase, CATEGORIES } from '$lib/shared';
 	import { Users } from 'lucide-svelte';
 
 	let sheetOpen = false;
@@ -403,6 +404,70 @@
 		await refreshSummary();
 	}
 
+	// ── Compact reminders strip (issue #145) ─────────────────────────────────
+	let remindersExpanded = false;
+	let completingReminderId: number | null = null;
+	let remindersLogOpen = false;
+	let remindersLogKind = 'routines';
+	let remindersLogMemberId: number | null = null;
+
+	const CONDITION_ALIASES: Record<string, string> = {
+		breast_or_pump: 'feeds',
+		diaper: 'diapers',
+		feed: 'feeds',
+		vaccine: 'vaccines',
+		mood: 'moods',
+		vital: 'vitals',
+		solid: 'solids',
+		routine: 'routines',
+	};
+	function logCategoryFor(conditionCategory: string | null | undefined): string {
+		if (!conditionCategory) return 'routines';
+		const alias = CONDITION_ALIASES[conditionCategory];
+		if (alias) return alias;
+		if (CATEGORIES.some((c) => c.id === conditionCategory)) return conditionCategory;
+		return 'routines';
+	}
+
+	function categoryLabel(id: string | null | undefined): string {
+		return reminderNoun(id ?? null);
+	}
+
+	function reminderTitle(o: any): string {
+		if (o.kind === 'inactivity' || (o.conditions && o.conditions.length)) {
+			const what = o.conditions?.length ? reminderPhrase(o.conditions, o.match) : reminderNoun(o.category);
+			return `No ${what} in ${o.kind === 'inactivity' ? o.hours : o.intervalDays}${o.kind === 'inactivity' ? 'h' : 'd'}`;
+		}
+		return `${o.label || o.category} · every ${o.intervalDays}d`;
+	}
+
+	async function remindDone(o: any) {
+		completingReminderId = o.id;
+		try {
+			await remindersAPI.done(o.id);
+			notify(`${o.label || o.category} marked done`);
+			await loadReminders();
+			await refreshLists();
+			await refreshSummary();
+		} catch (e: any) {
+			fail(apiError(e, 'Could not mark that done.'));
+		} finally {
+			completingReminderId = null;
+		}
+	}
+
+	function remindLog(o: any) {
+		remindersLogKind = logCategoryFor(o.conditions?.[0]?.category);
+		remindersLogMemberId = o.targetId ?? selectedMemberId;
+		remindersLogOpen = true;
+	}
+
+	function onRemindersLogged(e: CustomEvent<{ message: string }>) {
+		notify(e.detail.message);
+		void refreshLists();
+		void refreshSummary();
+	}
+
 	onMount(async () => {
 		if (browser) {
 			loadStarred();
@@ -601,24 +666,40 @@
 		{/if}
 
 		{#if $overdueReminders.length > 0}
-			<div class="bg-danger border border-danger text-danger-text rounded-lg px-4 py-3 mb-4 flex items-start justify-between gap-3" data-testid="reminders-banner">
-				<div>
-					<p class="text-sm font-semibold">Reminders</p>
-					<ul class="text-xs space-y-0.5 mt-0.5">
-						{#each $overdueReminders as o (o.id)}
-							<li>
-								{#if o.kind === 'inactivity'}
-									{@const what = o.conditions?.length ? reminderPhrase(o.conditions, o.match) : reminderNoun(o.category)}
-									<span class="capitalize">no {what} in {o.hours}h{o.since ? ` (since ${new Date(o.since).toLocaleString(undefined, zonedOptions())})` : ' — never recorded'}</span>
-								{:else}
-									<span>{o.label || o.category} — every {o.intervalDays}d{o.since ? ` (last ${new Date(o.since).toLocaleString(undefined, zonedOptions())})` : ' — never done'}</span>
-								{/if}
-								<span class="opacity-80"> · set by {o.createdByName ?? 'a caregiver'}</span>
+			{@const first = $overdueReminders[0]}
+			{@const rest = $overdueReminders.slice(1)}
+			<div class="bg-danger border border-danger-line text-danger-text rounded-lg px-3 py-1.5 mb-3" data-testid="reminders-banner">
+				<div class="flex items-center justify-between gap-2.5">
+					<p class="min-w-0 text-xs sm:text-sm font-semibold text-danger-text truncate">
+						{reminderTitle(first)}
+					</p>
+					<div class="flex items-center gap-1.5 shrink-0">
+						{#if first.conditions && first.conditions.length > 0}
+							<button type="button" on:click={() => remindLog(first)} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2">Log {categoryLabel(first.conditions[0]?.category)}</button>
+						{:else}
+							<button type="button" on:click={() => remindDone(first)} disabled={completingReminderId === first.id} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 disabled:opacity-50">Done</button>
+						{/if}
+						{#if rest.length > 0}
+							<button type="button" on:click={() => (remindersExpanded = !remindersExpanded)} class="h-9 px-2 rounded-md text-xs font-semibold text-danger-text underline underline-offset-2">{remindersExpanded ? 'Hide' : `+${rest.length}`}</button>
+						{/if}
+					</div>
+				</div>
+				{#if remindersExpanded && rest.length > 0}
+					<ul class="mt-1.5 pt-1.5 border-t border-danger-line/30 space-y-1.5">
+						{#each rest as o (o.id)}
+							<li class="flex items-center justify-between gap-2.5">
+								<p class="min-w-0 text-xs sm:text-sm font-medium text-danger-text truncate">{reminderTitle(o)}</p>
+								<div class="shrink-0">
+									{#if o.conditions && o.conditions.length > 0}
+										<button type="button" on:click={() => remindLog(o)} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2">Log {categoryLabel(o.conditions[0]?.category)}</button>
+									{:else}
+										<button type="button" on:click={() => remindDone(o)} disabled={completingReminderId === o.id} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 disabled:opacity-50">Done</button>
+									{/if}
+								</div>
 							</li>
 						{/each}
 					</ul>
-				</div>
-				<a href="/notifications" class="bg-danger text-danger-text px-3 py-2 rounded-md text-sm font-semibold shrink-0">View</a>
+				{/if}
 			</div>
 		{/if}
 
@@ -694,6 +775,17 @@
 	memberId={selectedMemberId}
 	members={profiles}
 	on:saved={onLogged}
+	on:error={(e) => fail(e.detail.message)}
+	on:notice={(e) => notify(e.detail.message)}
+/>
+
+<LogDrawer
+	bind:open={remindersLogOpen}
+	kind={remindersLogKind}
+	familyId={activeFamilyId}
+	memberId={remindersLogMemberId}
+	members={profiles}
+	on:saved={onRemindersLogged}
 	on:error={(e) => fail(e.detail.message)}
 	on:notice={(e) => notify(e.detail.message)}
 />
