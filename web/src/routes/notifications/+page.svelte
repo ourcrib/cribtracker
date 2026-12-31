@@ -8,6 +8,7 @@
 	import type { CompletionItem, InventoryAlert, Medication, NotifySchedule, Reminder } from '$lib/api/types';
 	import { CATEGORIES, reminderNoun, reminderPhrase } from '$lib/shared';
 	import { zonedOptions } from '$lib/logging/format';
+	import { apiError } from '$lib/logging/recent';
 	import ActivityRules from '$lib/components/logging/ActivityRules.svelte';
 	import InventoryRules from '$lib/components/logging/InventoryRules.svelte';
 	import LogDrawer from '$lib/components/logging/LogDrawer.svelte';
@@ -64,16 +65,29 @@
 	$: allQuiet = firingActivity.length === 0 && inventoryAlerts.length === 0 && dueMedications.length === 0;
 
 	// The category a condition-backed reminder should be logged against, mapping
-	// the evaluator's `breast_or_pump` alias onto a real log category.
+	// the evaluator's `breast_or_pump` alias and any singular name onto a real
+	// log category id.
+	const CONDITION_ALIASES: Record<string, string> = {
+		breast_or_pump: 'feeds',
+		diaper: 'diapers',
+		feed: 'feeds',
+		vaccine: 'vaccines',
+		mood: 'moods',
+		vital: 'vitals',
+		solid: 'solids',
+		routine: 'routines',
+	};
 	function logCategoryFor(conditionCategory: string | null | undefined): string {
-		if (conditionCategory === 'breast_or_pump') return 'feeds';
-		if (conditionCategory && CATEGORIES.some((c) => c.id === conditionCategory)) return conditionCategory;
+		if (!conditionCategory) return 'routines';
+		const alias = CONDITION_ALIASES[conditionCategory];
+		if (alias) return alias;
+		if (CATEGORIES.some((c) => c.id === conditionCategory)) return conditionCategory;
 		return 'routines';
 	}
 
+	// Natural button copy: "Log diaper change", "Log feed", never "Log activity".
 	function categoryLabel(id: string | null | undefined): string {
-		if (id === 'breast_or_pump') return 'feed';
-		return (CATEGORIES.find((c) => c.id === id)?.label ?? id ?? 'activity').toLowerCase();
+		return reminderNoun(id ?? null);
 	}
 
 	async function load() {
@@ -97,7 +111,7 @@
 			if (historyLoaded) await loadCompletions(true);
 		} catch (e: any) {
 			if (e?.response?.status === 401) { await goto('/login'); return; }
-			error = e?.response?.data?.error || 'Could not load notifications.';
+			error = apiError(e, 'Could not load notifications.');
 		} finally {
 			loaded = true;
 		}
@@ -122,7 +136,7 @@
 			completionHasMore = Boolean(res.data.hasMore);
 			historyLoaded = true;
 		} catch (e: any) {
-			error = e?.response?.data?.error || 'Could not load completion history.';
+			error = apiError(e, 'Could not load completion history.');
 		}
 	}
 
@@ -169,7 +183,7 @@
 			notify(`${r.label || r.category} marked done`);
 			await load();
 		} catch (e: any) {
-			fail(e?.response?.data?.error || 'Could not mark that done.');
+			fail(apiError(e, 'Could not mark that done.'));
 		}
 	}
 
@@ -227,7 +241,7 @@
 			manualTarget = null;
 			await load();
 		} catch (e: any) {
-			fail(e?.response?.data?.error || 'Could not save.');
+			fail(apiError(e, 'Could not save.'));
 		} finally {
 			manualBusy = false;
 		}
@@ -242,7 +256,7 @@
 				await load();
 				if (historyLoaded) await loadCompletions(true);
 			} catch (e: any) {
-				fail(e?.response?.data?.error || 'Could not undo that completion.');
+				fail(apiError(e, 'Could not undo that completion.'));
 			}
 		})();
 	}
@@ -254,7 +268,7 @@
 			notify(`${med.name} taken.`);
 			await load();
 		} catch (e: any) {
-			fail(e?.response?.data?.error || 'Could not record the dose.');
+			fail(apiError(e, 'Could not record the dose.'));
 		} finally {
 			takingId = null;
 		}
@@ -323,7 +337,7 @@
 			notify(res.data.message);
 			await load();
 		} catch (e: any) {
-			fail(e?.response?.data?.error || 'Could not send.');
+			fail(apiError(e, 'Could not send.'));
 		} finally {
 			sending = false;
 		}
@@ -387,10 +401,10 @@
 								<span class="font-semibold">{describe(r)}</span>
 								<span class="opacity-85"> · {conciseMeta(r)}</span>
 							</span>
-							{#if r.kind === 'interval' && r.conditions.length === 0}
-								<button type="button" on:click={() => markDone(r)} class="h-9 px-3 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 shrink-0">Done</button>
-							{:else}
+							{#if r.conditions && r.conditions.length > 0}
 								<button type="button" on:click={() => openLogForReminder(r)} class="h-9 px-3 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 shrink-0">Log {categoryLabel(r.conditions[0]?.category)}</button>
+							{:else}
+								<button type="button" on:click={() => markDone(r)} class="h-9 px-3 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 shrink-0">Done</button>
 							{/if}
 						</li>
 					{/each}

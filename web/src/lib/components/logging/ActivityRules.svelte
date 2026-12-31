@@ -5,6 +5,7 @@
 	import { remindersAPI } from '$lib/api/notifications';
 	import type { Reminder, ReminderCatalogCategory, ReminderMatch } from '$lib/api/types';
 	import { zonedOptions } from '$lib/logging/format';
+	import { apiError } from '$lib/logging/recent';
 	import { notify, fail } from '$lib/stores/feedback';
 
 	const dispatch = createEventDispatcher<{ changed: void }>();
@@ -74,7 +75,7 @@
 				}
 			} catch { members = []; }
 		} catch (e: any) {
-			error = e?.response?.data?.error || 'Could not load reminders.';
+			error = apiError(e, 'Could not load reminders.');
 		} finally {
 			loading = false;
 		}
@@ -118,9 +119,9 @@
 
 	function startEdit(rule: Reminder) {
 		editingId = rule.id;
-		kind = rule.kind;
+		kind = rule.kind === 'interval' ? 'interval' : rule.kind === 'inactivity' ? 'inactivity' : (rule.intervalDays ? 'interval' : 'inactivity');
 		match = rule.match;
-		amount = rule.kind === 'inactivity' ? String(rule.hours ?? 3) : String(rule.intervalDays ?? 3);
+		amount = kind === 'inactivity' ? String(rule.hours ?? 3) : String(rule.intervalDays ?? 3);
 		label = rule.label ?? '';
 		targetMemberId = rule.targetId;
 		draft = rule.conditions.length
@@ -144,32 +145,44 @@
 			.filter((c) => c.category)
 			.map((c) => (c.values.length ? { category: c.category, values: c.values } : { category: c.category }));
 		const isManualInterval = kind === 'interval' && conditions.length === 0;
-		const payload = {
-			kind,
-			conditions: conditions.length ? conditions : undefined,
-			match,
-			hours: kind === 'inactivity' ? n : undefined,
-			intervalDays: kind === 'interval' ? n : undefined,
-			targetType: (targetMemberId ? 'member' : 'home') as 'member' | 'home',
-			targetId: targetMemberId ?? undefined,
-			label: isManualInterval && label.trim() ? label.trim() : undefined,
-			category: isManualInterval ? 'custom' : undefined,
-		};
 		try {
 			if (kind === 'inactivity' && conditions.length === 0) { error = 'Choose at least one thing to watch.'; return; }
 			if (isManualInterval && !label.trim()) { error = 'Name the chore, or watch for something.'; return; }
 			if (editingId === null) {
-				await remindersAPI.create(payload);
+				await remindersAPI.create({
+					kind,
+					conditions: conditions.length ? conditions : undefined,
+					match,
+					hours: kind === 'inactivity' ? n : undefined,
+					intervalDays: kind === 'interval' ? n : undefined,
+					targetType: (targetMemberId ? 'member' : 'home') as 'member' | 'home',
+					targetId: targetMemberId ?? undefined,
+					label: isManualInterval && label.trim() ? label.trim() : undefined,
+					category: isManualInterval ? 'custom' : undefined,
+				});
 				notify('Reminder added');
 			} else {
-				await remindersAPI.update(editingId, payload);
+				// On update (PUT), cleared nullable fields must be sent as explicit
+				// `null` so switching a rule between manual and condition-backed
+				// actually clears the old columns in the DB.
+				await remindersAPI.update(editingId, {
+					kind,
+					conditions: conditions.length ? conditions : null,
+					match,
+					hours: kind === 'inactivity' ? n : null,
+					intervalDays: kind === 'interval' ? n : null,
+					targetType: (targetMemberId ? 'member' : 'home') as 'member' | 'home',
+					targetId: targetMemberId ?? null,
+					label: isManualInterval && label.trim() ? label.trim() : null,
+					category: isManualInterval ? 'custom' : (conditions[0]?.category ?? null),
+				});
 				notify('Reminder updated');
 			}
 			cancel();
 			await load();
 			dispatch('changed');
 		} catch (e: any) {
-			error = e?.response?.data?.error || 'Could not save that reminder.';
+			error = apiError(e, 'Could not save that reminder.');
 		}
 	}
 
@@ -180,7 +193,7 @@
 			await load();
 			dispatch('changed');
 		} catch (e: any) {
-			fail(e?.response?.data?.error || 'Could not update that reminder.');
+			fail(apiError(e, 'Could not update that reminder.'));
 		}
 	}
 
@@ -203,7 +216,7 @@
 			await load();
 			dispatch('changed');
 		} catch (e: any) {
-			fail(e?.response?.data?.error || 'Could not remove that reminder.');
+			fail(apiError(e, 'Could not remove that reminder.'));
 		}
 	}
 

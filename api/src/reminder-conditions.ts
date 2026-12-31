@@ -182,12 +182,19 @@ export async function evaluateReminder(
 	r: any,
 ): Promise<{ overdue: boolean; since: number | null }> {
 	const now = Date.now();
+	// A legacy row may carry a free `kind` (e.g. 'diaper') and no `conditions`.
+	// Normalize to the two real kinds so the hours window, the legacy category
+	// read, and the manual-vs-condition fork all agree with `shape()`.
+	const normalizedKind: 'inactivity' | 'interval' =
+		r.kind === 'inactivity' || r.kind === 'interval'
+			? r.kind
+			: r.interval_days ? 'interval' : 'inactivity';
 	// An interval rule written before it could name a category stores the
 	// placeholder 'custom', so the legacy category is only read for inactivity.
-	const conditions = parseConditions(r.conditions, r.kind === 'inactivity' ? r.category : null);
+	const conditions = parseConditions(r.conditions, normalizedKind === 'inactivity' ? r.category : null);
 
 	if (conditions.length) {
-		const hours = r.kind === 'inactivity' ? Number(r.hours ?? 0) : Number(r.interval_days ?? 0) * 24;
+		const hours = normalizedKind === 'inactivity' ? Number(r.hours ?? 0) : Number(r.interval_days ?? 0) * 24;
 		const times = await latestTimesForConditions(
 			db,
 			Number(r.family_id),

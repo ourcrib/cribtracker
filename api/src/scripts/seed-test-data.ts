@@ -192,10 +192,15 @@ async function seedTestData() {
       args: [subjectId, 'appointments', new Date(nowMs + 7 * day).toISOString(), 'Six-month checkup', JSON.stringify({ type: 'checkup' }), new Date().toISOString()],
     });
 
-    // Reminders
+    // Reminders — one condition-backed (links to the diaper logger) and one
+    // manual interval chore (exercises 1-tap Done + the completion ledger).
     await familyDb.execute({
-      sql: `INSERT INTO reminders (family_id, kind, label, interval_days, enabled) VALUES (?, ?, ?, ?, ?)`,
-      args: [NAMESPACE_HOUSEHOLD_ID, 'diaper', 'Change diaper', 3, 1],
+      sql: `INSERT INTO reminders (family_id, kind, category, conditions, hours, enabled) VALUES (?, ?, ?, ?, ?, ?)`,
+      args: [NAMESPACE_HOUSEHOLD_ID, 'inactivity', 'diapers', JSON.stringify([{ category: 'diapers' }]), 3, 1],
+    });
+    await familyDb.execute({
+      sql: `INSERT INTO reminders (family_id, kind, category, label, interval_days, enabled) VALUES (?, ?, ?, ?, ?, ?)`,
+      args: [NAMESPACE_HOUSEHOLD_ID, 'interval', 'custom', 'Sterilize bottles', 7, 1],
     });
     
     console.log('✅ Comprehensive test data seeded successfully!');

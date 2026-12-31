@@ -189,6 +189,45 @@ describe('an interval rule clears from a recorded event, not just a manual done'
 	});
 });
 
+describe('an interval rule with conditions keeps them through shape() and PUT', () => {
+	it('round-trips conditions from POST through GET', async () => {
+		const memberId = await addMember('Diaper Interval');
+		const made = await call('POST', token, '/api/v1/reminders', {
+			kind: 'interval', intervalDays: 3, match: 'any', targetType: 'member', targetId: memberId,
+			conditions: [{ category: 'diapers' }],
+		});
+		expect(made.status).toBe(201);
+
+		const all = await call('GET', token, '/api/v1/reminders');
+		const rule = all.body.reminders.find((r: any) => r.id === made.body.reminder.id);
+		expect(rule.conditions).toEqual([{ category: 'diapers' }]);
+		expect(rule.kind).toBe('interval');
+	});
+
+	it('switches a rule to and from conditions via PUT, clearing stale columns', async () => {
+		// Start manual.
+		const made = await call('POST', token, '/api/v1/reminders', {
+			kind: 'interval', intervalDays: 7, label: 'Sterilize bottles', category: 'custom', targetType: 'home',
+		});
+		const id = made.body.reminder.id;
+
+		// Switch to condition-backed.
+		const toCond = await call('PUT', token, `/api/v1/reminders/${id}`, {
+			kind: 'interval', conditions: [{ category: 'diapers' }], intervalDays: 3, label: null, targetType: 'home', targetId: null, category: null,
+		});
+		expect(toCond.status).toBe(200);
+		expect(toCond.body.reminder.conditions).toEqual([{ category: 'diapers' }]);
+
+		// And back to manual.
+		const toManual = await call('PUT', token, `/api/v1/reminders/${id}`, {
+			kind: 'interval', conditions: null, intervalDays: 7, label: 'Wash sheets', category: 'custom', targetType: 'home', targetId: null,
+		});
+		expect(toManual.status).toBe(200);
+		expect(toManual.body.reminder.conditions).toEqual([]);
+		expect(toManual.body.reminder.label).toBe('Wash sheets');
+	});
+});
+
 describe('a category CribTracker cannot watch is rejected, not silently inert', () => {
 	it('rejects an unknown category with a 400', async () => {
 		const memberId = await addMember('Unknown');

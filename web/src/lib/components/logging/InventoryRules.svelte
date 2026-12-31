@@ -4,6 +4,7 @@
 	import { inventoryAPI } from '$lib/api/inventory';
 	import type { FamilyAccount, InventoryRule } from '$lib/api/types';
 	import AudiencePicker from './AudiencePicker.svelte';
+	import { apiError } from '$lib/logging/recent';
 
 	/**
 	 * Inventory lives in three places, each with one job: this file owns the
@@ -54,7 +55,7 @@
 			signals = sig.data.signals ?? [];
 			items = (inv.data.items ?? []).map((i) => ({ id: i.id, name: i.name, variant: i.variant, category: i.category }));
 		} catch (e: any) {
-			error = e?.response?.data?.error || 'Could not load inventory rules.';
+			error = apiError(e, 'Could not load inventory rules.');
 		}
 	}
 
@@ -150,7 +151,7 @@
 			await load();
 			dispatch('changed');
 		} catch (e: any) {
-			error = e?.response?.data?.error || (editing === null ? 'Could not add that rule.' : 'Could not update that rule.');
+			error = apiError(e, editing === null ? 'Could not add that rule.' : 'Could not update that rule.');
 		} finally {
 			busy = false;
 		}
@@ -164,7 +165,7 @@
 			await load();
 			dispatch('changed');
 		} catch (e: any) {
-			error = e?.response?.data?.error || 'Could not remove that rule.';
+			error = apiError(e, 'Could not remove that rule.');
 		}
 	}
 

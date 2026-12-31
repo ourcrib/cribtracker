@@ -12,6 +12,7 @@
 	import FeedbackToasts from '$lib/components/FeedbackToasts.svelte';
 	import EditMemberModal from '$lib/components/EditMemberModal.svelte';
 	import { startOutboxSync } from '$lib/logging/outbox';
+	import { apiError } from '$lib/logging/recent';
 	import { loadReminders, overdueReminders } from '$lib/stores/reminders';
 	import { remindersAPI } from '$lib/api/notifications';
 	import MemberActivity from '$lib/components/logging/MemberActivity.svelte';
@@ -410,15 +411,26 @@
 	let remindersLogKind = 'routines';
 	let remindersLogMemberId: number | null = null;
 
+	const CONDITION_ALIASES: Record<string, string> = {
+		breast_or_pump: 'feeds',
+		diaper: 'diapers',
+		feed: 'feeds',
+		vaccine: 'vaccines',
+		mood: 'moods',
+		vital: 'vitals',
+		solid: 'solids',
+		routine: 'routines',
+	};
 	function logCategoryFor(conditionCategory: string | null | undefined): string {
-		if (conditionCategory === 'breast_or_pump') return 'feeds';
-		if (conditionCategory && CATEGORIES.some((c) => c.id === conditionCategory)) return conditionCategory;
+		if (!conditionCategory) return 'routines';
+		const alias = CONDITION_ALIASES[conditionCategory];
+		if (alias) return alias;
+		if (CATEGORIES.some((c) => c.id === conditionCategory)) return conditionCategory;
 		return 'routines';
 	}
 
 	function categoryLabel(id: string | null | undefined): string {
-		if (id === 'breast_or_pump') return 'feed';
-		return (CATEGORIES.find((c) => c.id === id)?.label ?? id ?? 'activity').toLowerCase();
+		return reminderNoun(id ?? null);
 	}
 
 	function reminderTitle(o: any): string {
@@ -438,7 +450,7 @@
 			await refreshLists();
 			await refreshSummary();
 		} catch (e: any) {
-			fail(e?.response?.data?.error || 'Could not mark that done.');
+			fail(apiError(e, 'Could not mark that done.'));
 		} finally {
 			completingReminderId = null;
 		}
@@ -662,10 +674,10 @@
 						{reminderTitle(first)}
 					</p>
 					<div class="flex items-center gap-1.5 shrink-0">
-						{#if first.kind === 'interval' && first.conditions.length === 0}
-							<button type="button" on:click={() => remindDone(first)} disabled={completingReminderId === first.id} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 disabled:opacity-50">Done</button>
-						{:else}
+						{#if first.conditions && first.conditions.length > 0}
 							<button type="button" on:click={() => remindLog(first)} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2">Log {categoryLabel(first.conditions[0]?.category)}</button>
+						{:else}
+							<button type="button" on:click={() => remindDone(first)} disabled={completingReminderId === first.id} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 disabled:opacity-50">Done</button>
 						{/if}
 						{#if rest.length > 0}
 							<button type="button" on:click={() => (remindersExpanded = !remindersExpanded)} class="h-9 px-2 rounded-md text-xs font-semibold text-danger-text underline underline-offset-2">{remindersExpanded ? 'Hide' : `+${rest.length}`}</button>
@@ -678,10 +690,10 @@
 							<li class="flex items-center justify-between gap-2.5">
 								<p class="min-w-0 text-xs sm:text-sm font-medium text-danger-text truncate">{reminderTitle(o)}</p>
 								<div class="shrink-0">
-									{#if o.kind === 'interval' && o.conditions.length === 0}
-										<button type="button" on:click={() => remindDone(o)} disabled={completingReminderId === o.id} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 disabled:opacity-50">Done</button>
-									{:else}
+									{#if o.conditions && o.conditions.length > 0}
 										<button type="button" on:click={() => remindLog(o)} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2">Log {categoryLabel(o.conditions[0]?.category)}</button>
+									{:else}
+										<button type="button" on:click={() => remindDone(o)} disabled={completingReminderId === o.id} class="h-9 px-2.5 rounded-md bg-surface text-ink border border-danger-line/40 text-xs font-semibold hover:bg-surface2 disabled:opacity-50">Done</button>
 									{/if}
 								</div>
 							</li>

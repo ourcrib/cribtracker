@@ -60,11 +60,22 @@ async function familyAccess(db: any, familyId: number, userId: string): Promise<
 }
 
 function shape(r: any, ev: { overdue: boolean; since: number | null }) {
-	const conditions: ReminderCondition[] =
-		r?.kind === 'inactivity' ? parseConditions(r?.conditions, r?.category) : [];
+	// Legacy rows (the old single-category model) stored a free `kind` like
+	// 'diaper' and no `conditions`. Normalize to the two real kinds and read
+	// `conditions` for BOTH inactivity and interval rules — `evaluateReminder`
+	// already does, so `shape()` must agree or an interval rule backed by a
+	// category comes back from GET/PUT with `conditions: []`.
+	const normalizedKind: 'inactivity' | 'interval' =
+		r?.kind === 'inactivity' || r?.kind === 'interval'
+			? r.kind
+			: r?.interval_days ? 'interval' : 'inactivity';
+	const legacyCat = normalizedKind === 'inactivity' && r?.kind !== 'inactivity' && r?.kind !== 'interval'
+		? (r?.category ?? r?.kind ?? null)
+		: (normalizedKind === 'inactivity' ? r?.category : null);
+	const conditions: ReminderCondition[] = parseConditions(r?.conditions, legacyCat);
 	return {
 		id: Number(r?.id),
-		kind: r?.kind,
+		kind: normalizedKind,
 		category: r?.category,
 		conditions,
 		match: parseMatch(r?.match_mode),
