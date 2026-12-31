@@ -9,6 +9,10 @@
 
 	const dispatch = createEventDispatcher<{ changed: void }>();
 
+	// The card's heading, rendered inline with the Add rule/Cancel button by this
+	// component so the two sit on one header row (owned by the parent page).
+	export let title = '';
+
 	interface DraftCondition { category: string; values: string[] }
 
 	let rules: Reminder[] = [];
@@ -207,7 +211,8 @@
 </script>
 
 <div data-testid="activity-rules">
-	<div class="flex items-center justify-between mb-3">
+	<div class="flex items-center justify-between gap-2 mb-2">
+		{#if title}<h2 class="text-base font-display font-semibold text-ink">{title}</h2>{/if}
 		{#if showForm}
 			<button type="button" on:click={cancel} class="h-9 px-3 rounded-md bg-surface2 text-ink-soft text-xs font-semibold border border-line-soft">Cancel</button>
 		{:else}

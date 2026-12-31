@@ -27,6 +27,8 @@
 
 	// Top 5 unfiltered completions for the slim "Completed" summary bar.
 	let recentCompletions: CompletionItem[] = [];
+	// The unfiltered total (before kind/member filters) for the count badge.
+	let unfilteredTotal = 0;
 
 	// The expandable history: filtered, paginated.
 	let historyItems: CompletionItem[] = [];
@@ -88,7 +90,11 @@
 			dueMedications = meds.data.medications ?? [];
 			schedule = status.data;
 			recentCompletions = comps.data.items ?? [];
+			unfilteredTotal = Number(comps.data.total ?? 0);
 			await refreshNotificationCount();
+			// If the history drawer has already been opened, keep it fresh after a
+			// Done/Taken (or any other load) so it is never stuck on stale rows.
+			if (historyLoaded) await loadCompletions(true);
 		} catch (e: any) {
 			if (e?.response?.status === 401) { await goto('/login'); return; }
 			error = e?.response?.data?.error || 'Could not load notifications.';
@@ -260,7 +266,9 @@
 		if (r.kind === 'inactivity' || r.conditions?.length) {
 			return `${r.targetId ? memberNameFor(r.targetId) : 'anyone'} · ${sinceLabel(r)}`;
 		}
-		return `every ${r.intervalDays}d · ${sinceLabel(r)}`;
+		// Manual interval rules already render "every Xd" in describe(), so just
+		// the last-done hint avoids "every 7d · every 7d".
+		return sinceLabel(r);
 	}
 
 	function describe(r: Reminder): string {
@@ -423,7 +431,7 @@
 						<span class="text-xs text-ink-soft ml-1.5">· Latest: {recentCompletions[0].label} ({relTime(recentCompletions[0].completedAt)}{recentCompletions[0].completedByName ? ` by ${recentCompletions[0].completedByName}` : ''})</span>
 					{/if}
 				</span>
-				<span class="shrink-0 text-xs font-semibold text-ink-soft">{completionTotal || recentCompletions.length} {historyOpen ? '▴' : '▾'}</span>
+				<span class="shrink-0 text-xs font-semibold text-ink-soft">{unfilteredTotal || recentCompletions.length} {historyOpen ? '▴' : '▾'}</span>
 			</button>
 			{#if historyOpen}
 				<div class="px-3.5 pb-3.5 pt-1 border-t border-line-soft" data-testid="completed-history">
@@ -478,14 +486,12 @@
 		<!-- Compact rule + email cards -->
 		<div class="space-y-3">
 			<section class="bg-surface rounded-lg border border-line-soft p-3.5">
-				<h2 class="text-base font-display font-semibold text-ink mb-2">Tracking rules</h2>
-				<ActivityRules on:changed={refresh} />
+				<ActivityRules title="Tracking rules" on:changed={refresh} />
 				<p class="text-xs text-ink-soft mt-2">Nudge everyone when something has not been logged for a while, or when a routine is due.</p>
 			</section>
 
 			<section class="bg-surface rounded-lg border border-line-soft p-3.5">
-				<h2 class="text-base font-display font-semibold text-ink mb-2">Inventory rules</h2>
-				<InventoryRules on:changed={refresh} />
+				<InventoryRules title="Inventory rules" on:changed={refresh} />
 				<p class="text-xs text-ink-soft mt-2">Nudge the family, or one named caregiver, when stock runs low, a date is outgrowing its size, or an item expires.</p>
 			</section>
 
